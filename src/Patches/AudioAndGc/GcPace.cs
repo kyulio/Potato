@@ -12,7 +12,8 @@ internal static class GcPace
 {
     private const ulong SongSlice = 500_000, CountdownSlice = 1_000_000;
     private const long Worth = 16L << 20, Budget = 64L << 20;
-    private static bool playing, hooked;
+    private static bool playing, hooked, held;
+    private static float heldUntil;
     private static int cycles, seen = -1, checks;
     private static ulong normal, slice;
     // 0 after a load, so the first attempt always collects the garbage of the load.
@@ -24,12 +25,43 @@ internal static class GcPace
     internal static ulong Slice(bool song, float frame, ulong normal) => Math.Min(normal,
         song ? SongSlice : (ulong)Math.Clamp(frame * 2.5e8, CountdownSlice, Math.Max(normal, CountdownSlice)));
 
+    // The preparation of a play has just allocated a lot. With the collector on for the few frames until play begins, a
+    // cycle would start there and end with a stall in the first second of the song.
+    internal static void Hold()
+    {
+        End();
+        if (!Allowed)
+        {
+            GarbageCollector.GCMode = GarbageCollector.Mode.Enabled;
+            return;
+        }
+        GarbageCollector.GCMode = GarbageCollector.Mode.Manual;
+        held = true;
+        heldUntil = Time.realtimeSinceStartup + 5;
+        Hook();
+    }
+
+    private static bool Allowed => Main.Settings.GcAndResourceSweepOpt && !Main.Settings.ExperimentalDeferGcInPlay &&
+        !GcStutterManagerModule.HasConflict;
+
+    private static void Release()
+    {
+        if (!held) return;
+        held = false;
+        if (GarbageCollector.GCMode == GarbageCollector.Mode.Manual) GarbageCollector.GCMode = GarbageCollector.Mode.Enabled;
+    }
+
     internal static void Tick(scrController controller)
     {
         var state = controller && controller.gameworld && controller.stateMachine?.GetState() is States s ? s : States.None;
-        bool now = Main.Settings.GcAndResourceSweepOpt && !Main.Settings.ExperimentalDeferGcInPlay &&
-            !GcStutterManagerModule.HasConflict &&
-            controller && !controller.paused && state is States.Countdown or States.Checkpoint or States.PlayerControl;
+        bool now = Allowed && controller && !controller.paused && state is States.Countdown or States.Checkpoint or States.PlayerControl;
+        if (held)
+        {
+            bool starting = EditorSession.Current is { Stage: EditorStage.StartingPlay } ||
+                controller && controller.gameworld && !controller.paused && state is States.None or States.Start;
+            if (!now && Allowed && starting && Time.realtimeSinceStartup < heldUntil) return;
+            Release();
+        }
         if (now != playing)
         {
             if (now) Begin(state);
@@ -71,11 +103,7 @@ internal static class GcPace
     private static void Begin(States state)
     {
         if (!GarbageCollector.isIncremental || GarbageCollector.GCMode != GarbageCollector.Mode.Enabled) return;
-        if (!hooked)
-        {
-            hooked = true;
-            Application.quitting += End;
-        }
+        Hook();
         playing = true;
         GarbageCollector.GCMode = GarbageCollector.Mode.Manual;
         normal = slice = GarbageCollector.incrementalTimeSliceNanoseconds;
@@ -90,8 +118,16 @@ internal static class GcPace
         checks = 0;
     }
 
+    private static void Hook()
+    {
+        if (hooked) return;
+        hooked = true;
+        Application.quitting += End;
+    }
+
     internal static void End()
     {
+        Release();
         if (!playing) return;
         playing = false;
         cycles = 0;

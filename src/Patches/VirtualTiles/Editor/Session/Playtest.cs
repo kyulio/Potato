@@ -396,34 +396,49 @@ internal sealed partial class EditorSession
             GCS.editorQuickPitchedPlaying = RDInput.holdingControl;
             Editor.playbackSpeed = GCS.editorQuickPitchedPlaying ? Persistence.shortcutPlaySpeed / 100f : 1;
         }
-        GCS.checkpointNum = start;
-        ADOBase.controller.currentSeqID = 0;
-        ADOBase.playerManager.UnlockAllPlayerInput();
-        Editor.controlsTip.enabled = true;
-        ADOBase.conductor.gameObject.SetActive(true);
-        if (!retry) Configure();
-        Document.Store.SetHitboxTags(game.decManager.hitboxEventTagDecorations.Keys);
-        Exception error = null;
-        var clock = Clock(true);
-        lifetime.Token.ThrowIfCancellationRequested();
-        if (Document is EditorDocument owned) owned.PlayFilter = filter;
-        if (Document is not EditorDocument document || !document.TryPlayProjection(clock))
+        // The rows below allocate too.
+        if (HoldCollections()) GcPace.Hold();
+        bool entered = false;
+        try
         {
-            projecting = true;
-            try { yield return Document.Project(true, clock, lifetime.Token, _ => { }, ex => error = ex); }
-            finally { projecting = false; }
+            GCS.checkpointNum = start;
+            ADOBase.controller.currentSeqID = 0;
+            ADOBase.playerManager.UnlockAllPlayerInput();
+            Editor.controlsTip.enabled = true;
+            ADOBase.conductor.gameObject.SetActive(true);
+            if (!retry) Configure();
+            Document.Store.SetHitboxTags(game.decManager.hitboxEventTagDecorations.Keys);
+            Exception error = null;
+            var clock = Clock(true);
+            lifetime.Token.ThrowIfCancellationRequested();
+            if (Document is EditorDocument owned) owned.PlayFilter = filter;
+            if (Document is not EditorDocument document || !document.TryPlayProjection(clock))
+            {
+                projecting = true;
+                try { yield return Document.Project(true, clock, lifetime.Token, _ => { }, ex => error = ex); }
+                finally { projecting = false; }
+            }
+            // The reload below would cancel a song that is still loading and keep the clip of the last chart, which can have
+            // the same file name. The limit is for a load that never ends.
+            float limit = Time.realtimeSinceStartup + 10f;
+            while (!retry && LoadingAssets && Stage == EditorStage.StartingPlay && Time.realtimeSinceStartup < limit) yield return null;
+            if (Stage != EditorStage.StartingPlay) yield break;
+            if (error != null) throw error;
+            CheckSupport();
+            // Everything from here to the end of Play runs in one frame. No collection at all may run in it.
+            GcPace.End();
+            bool held = HoldCollections();
+            try { Enter(retry, clock); entered = Stage == EditorStage.StartingPlay; }
+            finally
+            {
+                if (held && GarbageCollector.GCMode == GarbageCollector.Mode.Disabled)
+                {
+                    if (entered) GcPace.Hold();
+                    else GarbageCollector.GCMode = GarbageCollector.Mode.Enabled;
+                }
+            }
         }
-        // The reload below would cancel a song that is still loading and keep the clip of the last chart, which can have
-        // the same file name. The limit is for a load that never ends.
-        float limit = Time.realtimeSinceStartup + 10f;
-        while (!retry && LoadingAssets && Stage == EditorStage.StartingPlay && Time.realtimeSinceStartup < limit) yield return null;
-        if (Stage != EditorStage.StartingPlay) yield break;
-        if (error != null) throw error;
-        CheckSupport();
-        // Everything from here to the end of Play runs in one frame.
-        bool held = HoldCollections();
-        try { Enter(retry, clock); }
-        finally { if (held && GarbageCollector.GCMode == GarbageCollector.Mode.Disabled) GarbageCollector.GCMode = GarbageCollector.Mode.Enabled; }
+        finally { if (!entered) GcPace.End(); }
         if (Stage != EditorStage.StartingPlay) yield break;
         Editor.editorDifficultySelector.SetChangeable(false);
         Editor.buttonNoFail.interactable = Editor.buttonUnlockKeyLimiter.interactable = false;
