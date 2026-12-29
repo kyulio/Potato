@@ -15,11 +15,15 @@ internal static class JitPrewarm
     private const double FrameMs = 2;
     private const MethodImplAttributes NoBody = MethodImplAttributes.InternalCall | MethodImplAttributes.Runtime |
         MethodImplAttributes.Native | MethodImplAttributes.Unmanaged;
-    private static readonly string[] prefixes = { "ffx", "scr", "scn", "Planet" };
+    private static readonly string[] prefixes = { "ffx", "scr", "scn", "Planet", "CameraFilterPack", "PostEffects",
+        "Persistence", "RDUtils", "ADOBase", "ADOClass", "HitMarginHelper", "ToggleVisible" };
     private static IEnumerator<MethodBase> work;
     private static bool done;
     private static int count, failed;
     private static double spent;
+    // The search for called methods has begun.
+    private static bool called;
+    private static float quietAt;
 
     internal static void Tick(scrController controller)
     {
@@ -33,7 +37,7 @@ internal static class JitPrewarm
             {
                 if (!work.MoveNext()) { done = true; break; }
                 // RuntimeHelpers.PrepareMethod is empty in this Mono.
-                try { work.Current.MethodHandle.GetFunctionPointer(); count++; }
+                try { if (work.Current is { } method) { method.MethodHandle.GetFunctionPointer(); count++; } }
                 catch { failed++; }
                 ms = (Stopwatch.GetTimestamp() - start) * 1000d / Stopwatch.Frequency;
             }
@@ -51,25 +55,56 @@ internal static class JitPrewarm
 
     // The menus also use the PlayerControl state, but outside a game world. The editor pauses the controller while editing.
     private static bool Busy(scrController c) =>
-        Time.captureDeltaTime != 0 || EditorSession.Current is { Stage: not EditorStage.Editing } || ADOBase.customLevel && ADOBase.customLevel.isLoading ||
+        Time.captureDeltaTime != 0 || Opening() && called || EditorSession.Current is { Stage: not EditorStage.Editing } || ADOBase.customLevel && ADOBase.customLevel.isLoading ||
         c && c.gameworld && !c.paused && c.stateMachine?.GetState() is States.Start or States.Countdown or States.Checkpoint or States.PlayerControl;
+
+    internal static bool HasBody(MethodBase method) => (method.Attributes & MethodAttributes.PinvokeImpl) == 0 &&
+        (method.GetMethodImplementationFlags() & NoBody) == 0;
 
     private static IEnumerable<MethodBase> Methods()
     {
-        foreach (var assembly in new[] { typeof(JitPrewarm).Assembly, typeof(scrController).Assembly, typeof(DG.Tweening.DOTween).Assembly })
+        var calls = new CalledCode();
+        foreach (var method in Listed())
         {
-            bool game = assembly == typeof(scrController).Assembly;
+            calls.Add(method);
+            yield return method;
+        }
+        var found = new List<MethodBase>();
+        called = true;
+        while (calls.Next(found))
+        {
+            // Reading a method takes time too.
+            yield return null;
+            foreach (var method in found) yield return method;
+        }
+    }
+
+    // The search allocates. Beside the collection of a chart that opens, each step would do a large part of it.
+    private static bool Opening()
+    {
+        float now = Time.realtimeSinceStartup;
+        if (EditorSession.Opening) quietAt = now + 1;
+        return now < quietAt;
+    }
+
+    private static IEnumerable<MethodBase> Listed()
+    {
+        foreach (var assembly in new[] { typeof(JitPrewarm).Assembly, typeof(scrController).Assembly, typeof(CameraFilterPack_Blur_Movie).Assembly,
+            typeof(DG.Tweening.DOTween).Assembly })
+        {
+            bool game = IsGame(assembly);
             foreach (var type in AccessTools.GetTypesFromAssembly(assembly))
             {
                 if (type.ContainsGenericParameters || game && !Wanted(type)) continue;
                 // Compiling a method also runs the static constructor of its type. In release 152 those only build values.
                 foreach (var method in type.GetMethods(AccessTools.allDeclared))
-                    if (!method.IsAbstract && !method.ContainsGenericParameters &&
-                        (method.Attributes & MethodAttributes.PinvokeImpl) == 0 &&
-                        (method.GetMethodImplementationFlags() & NoBody) == 0) yield return method;
+                    if (!method.IsAbstract && !method.ContainsGenericParameters && HasBody(method)) yield return method;
             }
         }
     }
+
+    internal static bool IsGame(Assembly assembly) => assembly == typeof(scrController).Assembly ||
+        assembly == typeof(CameraFilterPack_Blur_Movie).Assembly;
 
     private static bool Wanted(Type type)
     {
