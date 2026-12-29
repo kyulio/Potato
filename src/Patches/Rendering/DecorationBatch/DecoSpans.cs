@@ -231,6 +231,7 @@ internal static partial class DecoBatch
                 int count = Math.Min(page.RunCount, submitted);
                 for (int i = 0; i < count; i++) if (page.Runs[i].Blend == DecorationBlendMode.None) Clear(i);
                 for (int i = 0; i < count; i++) if (page.Runs[i].Blend == DecorationBlendMode.None) Range(i, page.Runs[i], extent);
+                if (smallPrograms != null && count == page.RunCount) Bind(v, count, grabs);
             }
         }
     }

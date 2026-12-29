@@ -516,7 +516,12 @@ internal static partial class DecoBatch
                 for (int i = 0; i < run.Used; i++)
                 {
                     ref var key = ref run.Keys[i];
-                    if (key.End != 0 && EmptyCells(key.Texture, Vector2.one) != 0) { hasCells = true; break; }
+                    if (key.End == 0 || EmptyCells(key.Texture, Vector2.one) is not (> 0 and var column)) continue;
+                    hasCells = column <= CellColumns;
+                    if (hasCells) continue;
+                    // These programs only read the first line of blocks. Without the lookup they need none.
+                    bound = 0;
+                    break;
                 }
                 if (hwBlend)
                 {
@@ -537,7 +542,10 @@ internal static partial class DecoBatch
                 ref var key = ref run.Keys[i];
                 if (key.End == 0) continue;
                 if (!key.Smooth) return 0;
-                lookup |= EmptyCells(key.Texture, key.Tile) != 0;
+                int column = EmptyCells(key.Texture, key.Tile);
+                // Only the largest program knows the blocks below the first line.
+                if (column > CellColumns) return 0;
+                lookup |= column != 0;
             }
             if (run.Used <= Capacity(bound, run.Blend) && bound != 0 && (bound > 4 || !lookup)) return bound;
             return (run.Used <= 1 ? 1 : run.Used == 2 ? 2 : run.Used <= 4 ? 3 : 4) + (lookup ? 4 : 0);
@@ -1245,8 +1253,16 @@ internal static partial class DecoBatch
                 submitted = total;
                 grabs = grabbing;
                 if (small.Length < count) Array.Resize(ref small, page.Runs.Length);
+                Bind(v, count, grabbing);
+            }
+
+            // The smaller programs do not know the blocks of DecoSpans.cs.
+            private int Program(in Run run, int bound) => spans && run.Blend == DecorationBlendMode.None ? 0 : Small(run, bound, hwBlend);
+
+            private void Bind(View v, int count, bool grabbing)
+            {
                 materials.Clear();
-                for (int i = 0; i < count; i++) materials.Add(v.Variant(page.Runs[i], true, small[i] = Small(page.Runs[i], 0, hwBlend)));
+                for (int i = 0; i < count; i++) materials.Add(v.Variant(page.Runs[i], true, small[i] = Program(page.Runs[i], 0)));
                 if (grabbing) materials.Add(grab);
                 Renderer.SetSharedMaterials(materials);
                 for (int i = 0; i < count; i++)
@@ -1324,7 +1340,7 @@ internal static partial class DecoBatch
                     if (i < submitted)
                     {
                         if (modeChanged || (change & DecoPage.KeyChanged) != 0 || run.Used > Capacity(small[i], run.Blend))
-                            small[i] = Small(run, modeChanged ? 0 : small[i], hwBlend);
+                            small[i] = Program(run, modeChanged ? 0 : small[i]);
                         rebind |= !ReferenceEquals(materials[i], v.Variant(run, true, small[i]));
                     }
                     if (resized || (change & DecoPage.RangeChanged) != 0) Range(i, run, bounds);
@@ -1334,14 +1350,12 @@ internal static partial class DecoBatch
                 grabs = grabbing;
                 if (rebind)
                 {
-                    materials.Clear();
-                    for (int i = 0; i < count; i++) materials.Add(v.Variant(page.Runs[i], true, small[i] = Small(page.Runs[i], 0, hwBlend)));
-                    if (grabbing) materials.Add(grab);
-                    Renderer.SetSharedMaterials(materials);
+                    Bind(v, count, grabbing);
+                    return;
                 }
                 for (int i = 0; i < count; i++)
                 {
-                    if (!rebind && (!layout || (page.Changes[i] & DecoPage.KeyChanged) == 0)) continue;
+                    if (!layout || (page.Changes[i] & DecoPage.KeyChanged) == 0) continue;
                     DecoGpuStats.Blocks++;
                     page.Runs[i].Apply(v.block);
                     Renderer.SetPropertyBlock(v.block, i);
