@@ -32,7 +32,7 @@ internal static class GcPace
             controller && !controller.paused && state is States.Countdown or States.Checkpoint or States.PlayerControl;
         if (now != playing)
         {
-            if (now) Begin();
+            if (now) Begin(state);
             else End();
         }
         if (!playing) return;
@@ -68,7 +68,7 @@ internal static class GcPace
         if (--cycles == 0) limit = (floor = GC.GetTotalMemory(false)) + Budget;
     }
 
-    private static void Begin()
+    private static void Begin(States state)
     {
         if (!GarbageCollector.isIncremental || GarbageCollector.GCMode != GarbageCollector.Mode.Enabled) return;
         if (!hooked)
@@ -83,8 +83,9 @@ internal static class GcPace
         floor = Math.Min(floor, used);
         limit = used + Budget;
         // A quick retry leaves nothing to collect. The first cycle may only finish one that began during the load,
-        // which keeps what died since.
-        cycles = used - floor > Worth ? 2 : 0;
+        // which keeps what died since. A start in the middle of a chart waits for a sixth of a second only, so the last step
+        // of a cycle would stall the song.
+        cycles = state != States.Checkpoint && used - floor > Worth ? 2 : 0;
         seen = -1;
         checks = 0;
     }
