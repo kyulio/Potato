@@ -11,7 +11,7 @@ internal sealed partial class VirtualFloorRenderer
 
     private struct Rest
     {
-        internal int Key, Frame, Pass, Version, Epoch, Hit, Ranges;
+        internal int Key, Frame, Pass, Version, Epoch, Hit, Ranges, Layers;
         internal double Song;
         internal PoseStamp Pose;
         // Transparent floors, floors that are off screen while their sphere is, and those of both to leave out of this pass.
@@ -72,13 +72,14 @@ internal sealed partial class VirtualFloorRenderer
     {
         ref var r = ref RestOf(first);
         int key = first / RestBits + 1;
-        if (r.Key != key || r.Frame < activeFrame - 1 || r.Epoch != paintEpoch || r.Hit != hit || r.Ranges != ranges ||
+        if (r.Key != key || r.Frame < activeFrame - 1 || r.Epoch != paintEpoch || r.Hit != hit || r.Ranges != ranges || r.Layers != mask ||
             r.Pose.Attempt != store.AttemptVersion)
         {
             r.Key = key;
             r.Epoch = paintEpoch;
             r.Hit = hit;
             r.Ranges = ranges;
+            r.Layers = mask;
             r.Clear = r.Away = 0;
         }
         else if ((r.Clear | r.Away) != 0 && (r.Version != store.FrameVersion || r.Song != song))

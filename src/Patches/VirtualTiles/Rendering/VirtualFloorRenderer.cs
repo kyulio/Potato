@@ -216,6 +216,14 @@ internal sealed partial class VirtualFloorRenderer : IDisposable
             if (pages)
             {
                 instances ??= new FloorInstances(FloorInstances.Buffers);
+                try { instances.Reserve(); }
+                catch (Exception ex)
+                {
+                    // Too little memory for all of them. Play starts with a few and has a fallback of its own.
+                    Main.Warn($"Floor pages will grow during play: {ex.Message}");
+                    instances.Dispose();
+                    instances = new FloorInstances(FloorInstances.Buffers);
+                }
                 // Create the objects of the first pages now instead of in a frame of play.
                 int leaves = (store.Count + BoundsHierarchy.LeafSize - 1) / BoundsHierarchy.LeafSize;
                 for (int i = 0; i < Math.Min(leaves, instances.Pages.Length); i++)
@@ -359,10 +367,12 @@ internal sealed partial class VirtualFloorRenderer : IDisposable
             size.Equals(dimensions) && lastFilter == filter && lastStyle == style && lastPortal == portal &&
             lastOffsets == offsets && lastComments == comments && ((mask ^ layers) & (1 << top.Layer)) == 0;
         if (!geometry) InvalidatePages();
-        bool paint = geometry && mask == layers && pixelWidth == width && pixelHeight == height &&
+        // A background that joins this camera brings its own layer, which no page draws in.
+        int shownLayers = 1 << floorLayer | 1 << top.Layer | 1 << bottom.Layer;
+        bool paint = geometry && ((mask ^ layers) & shownLayers) == 0 && pixelWidth == width && pixelHeight == height &&
             animateSpeed == animation && lastCheckpoint == GCS.checkpointNum && lastNumbers == numbers && lastSwirl == GCS.FOOL_SWIRL &&
             lastGimmicks == hidden && lastVfx.Equals(vfx) && lastTrial == trial && lastPure == pure;
-        bool compatible = paint && lastRevision == store.Revision && lastPack == pack;
+        bool compatible = paint && mask == layers && lastRevision == store.Revision && lastPack == pack;
         if (!paint) paintEpoch++;
         bool sameTick = !editing && replayPass && frame == replayFrame && lastHit == hit &&
             replaySong == songTime && replayVersion == store.FrameVersion;
