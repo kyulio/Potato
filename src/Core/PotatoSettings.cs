@@ -71,8 +71,6 @@ public sealed class PotatoSettings : UnityModManager.ModSettings
     public bool RenderCulling = true;
     // Off ties a depth to its text, masks and native images, so none of its images is batched.
     public bool InterleaveNativeImages = true;
-    // Lossy: many overlapping soft images are drawn at a lower resolution. Pixels change by a few steps of 255 at most.
-    public bool MergeSoftImages = true;
 
     // Audio & GC
     public bool AudioAndHitsoundOpt = true;

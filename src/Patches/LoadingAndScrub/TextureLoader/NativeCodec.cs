@@ -4,11 +4,11 @@ using System.Runtime.InteropServices;
 
 namespace Potato;
 
-// PotatoNative.dll beside the mod decodes images with the processor's vector instructions, which the game's Mono never uses.
-// The results are the same. Without the file, on other systems and for any file that it refuses, the decoders in here work.
+// The library beside the mod (native/c) decodes images with the processor's vector instructions, which the game's Mono never
+// uses. The results are the same. Without it and for any file that it refuses, the decoders in here work.
 internal static unsafe class NativeCodec
 {
-    private const int Version = 4;
+    private const int Version = 5;
     // The folder of the mod.
     internal static string Folder;
     // Off in tests that check the managed decoders.
@@ -24,6 +24,11 @@ internal static unsafe class NativeCodec
     [DllImport("kernel32", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern IntPtr GetModuleHandleW(string name);
     [DllImport("kernel32", CharSet = CharSet.Ansi, ExactSpelling = true)] private static extern IntPtr GetProcAddress(IntPtr library, string name);
     [DllImport("kernel32", ExactSpelling = true)] private static extern int IsProcessorFeaturePresent(int feature);
+    [DllImport("libdl.so.2", EntryPoint = "dlopen")] private static extern IntPtr LinuxOpen(string path, int mode);
+    [DllImport("libdl.so.2", EntryPoint = "dlsym")] private static extern IntPtr LinuxFind(IntPtr library, string name);
+    [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "dlopen")] private static extern IntPtr MacOpen(string path, int mode);
+    [DllImport("/usr/lib/libSystem.B.dylib", EntryPoint = "dlsym")] private static extern IntPtr MacFind(IntPtr library, string name);
+    [DllImport("/usr/lib/libSystem.B.dylib")] private static extern IntPtr getxattr(string path, string name, IntPtr value, IntPtr size, uint position, int options);
 
     // Loaded by the first image.
     private static class Calls
@@ -39,26 +44,53 @@ internal static unsafe class NativeCodec
         {
             try
             {
-                if (Folder == null || !RuntimeInformation.IsOSPlatform(OSPlatform.Windows) || RuntimeInformation.ProcessArchitecture != Architecture.X64) return;
-                string path = Path.GetFullPath(Path.Combine(Folder, "PotatoNative.dll"));
-                // SSE4.2 is the least that .NET's native code needs. Wine is untested.
-                if (!File.Exists(path) || IsProcessorFeaturePresent(38) == 0 || GetProcAddress(GetModuleHandleW("ntdll.dll"), "wine_get_version") != IntPtr.Zero) return;
-                // Its imports come from the system folder only.
-                var library = LoadLibraryExW(path, IntPtr.Zero, 0x800);
+                if (Folder == null) return;
+                var library = Open(RuntimeInformation.ProcessArchitecture);
                 if (library == IntPtr.Zero || Call<NumberCall>(library, "potato_version") is not { } version || version() != Version) return;
                 Png = Call<PngCall>(library, "potato_png");
                 Jpeg = Call<JpegCall>(library, "potato_jpeg");
                 Blocks = Call<BlockCall>(library, "potato_bc3");
                 Taken = Call<NumberCall>(library, "potato_taken");
-                Uploaded = GetProcAddress(library, "potato_uploaded");
+                Uploaded = find(library, "potato_uploaded");
                 Ready = Png != null && Jpeg != null && Blocks != null && Taken != null && Uploaded != IntPtr.Zero;
             }
             catch (Exception) { }
         }
 
+        private static Func<IntPtr, string, IntPtr> find;
+
+        // The library was compiled for processors with SSE4.2.
+        private static IntPtr Open(Architecture processor)
+        {
+            bool x64 = processor == Architecture.X64;
+            string path = Path.GetFullPath(Path.Combine(Folder, "PotatoNative"));
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+            {
+                path += x64 ? "-x64.dylib" : "-arm64.dylib";
+                // macOS shows a warning when a program opens a downloaded library that it has not checked.
+                if (!File.Exists(path) || !x64 && processor != Architecture.Arm64 || (long)getxattr(path, "com.apple.quarantine", IntPtr.Zero, IntPtr.Zero, 0, 0) >= 0) return IntPtr.Zero;
+                find = MacFind;
+                return MacOpen(path, 2);
+            }
+            if (!x64) return IntPtr.Zero;
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+            {
+                path += ".so";
+                if (!File.Exists(path) || !File.ReadAllText("/proc/cpuinfo").Contains("sse4_2")) return IntPtr.Zero;
+                find = LinuxFind;
+                return LinuxOpen(path, 2);
+            }
+            path += ".dll";
+            // Wine is untested.
+            if (!File.Exists(path) || IsProcessorFeaturePresent(38) == 0 || GetProcAddress(GetModuleHandleW("ntdll.dll"), "wine_get_version") != IntPtr.Zero) return IntPtr.Zero;
+            find = GetProcAddress;
+            // Its imports come from the system folder only.
+            return LoadLibraryExW(path, IntPtr.Zero, 0x800);
+        }
+
         private static T Call<T>(IntPtr library, string name) where T : Delegate
         {
-            var address = GetProcAddress(library, name);
+            var address = find(library, name);
             return address == IntPtr.Zero ? null : Marshal.GetDelegateForFunctionPointer<T>(address);
         }
     }

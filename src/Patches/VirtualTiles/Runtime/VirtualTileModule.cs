@@ -522,7 +522,9 @@ internal sealed partial class VirtualTileModule : IPotatoModule
     {
         if (!Live || !Running || __instance != scrVfxPlus.instance) return;
         Frame();
-        if (!ADOBase.controller.paused && ADOBase.conductor.hasSongStarted) Events.Advance(ADOBase.conductor.songposition_minusi);
+        if (!ADOBase.controller.paused)
+            if (ADOBase.conductor.hasSongStarted) Events.Advance(ADOBase.conductor.songposition_minusi);
+            else Events.Tick();
         Pool.UpdatePoses(TimeNow);
         VirtualAttachmentsBridge.UpdateGrid();
         // Prep leaves the stock queue empty. Update still owns its video tail.

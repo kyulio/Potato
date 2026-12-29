@@ -110,6 +110,8 @@ internal static partial class DecoBatch
         if (cellColumns == CellLimit || texture.mipmapCount != 1 || texture.anisoLevel > 1) return 0;
         var sheet = cells;
         int column = cellColumns++;
+        // The lookup costs a little for each pixel that shows. Compressed images are cheap to read and need more empty cells to gain.
+        int enough = OpaqueCells * OpaqueCells * (texture.format == TextureFormat.DXT5 ? 5 : 2) / 8;
         var target = Cells(opaqueProgram, texture);
         Graphics.CopyTexture(target, 0, 0, 0, 0, OpaqueCells, OpaqueCells, sheet, 0, 0, column % CellColumns * OpaqueCells, column / CellColumns * OpaqueCells);
         cellRequests++;
@@ -141,7 +143,7 @@ internal static partial class DecoBatch
                 opaqueRects = parts.Rects;
             }
             var trim = maxX >= minX ? new RectInt(minX, minY, maxX - minX + 1, maxY - minY + 1) : default;
-            if (empty >= OpaqueCells * OpaqueCells / 4) cellSlots[key] = column + 1;
+            if (empty >= enough) cellSlots[key] = column + 1;
             cellMeta[key] = new CellMeta
             {
                 Ready = true,

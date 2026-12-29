@@ -234,7 +234,6 @@ public static class Main
             s.VirtualTileMode = on ? VirtualTileMode.On : VirtualTileMode.Off;
         GUI.enabled = enabled && s.VirtualTileMode == VirtualTileMode.On;
         s.InterleaveNativeImages = GUILayout.Toggle(s.InterleaveNativeImages, "    Batch images beside native images, masks and text — More images in one draw. Applies when a level is opened.");
-        s.MergeSoftImages = GUILayout.Toggle(s.MergeSoftImages, "    Draw overlapping fog at lower resolution — Higher FPS where many soft images overlap. Off keeps the exact pixels.");
         GUI.enabled = enabled;
         if (VirtualTileRuntime.Status is string status) GUILayout.Label(status);
 

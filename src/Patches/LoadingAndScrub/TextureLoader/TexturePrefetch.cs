@@ -927,7 +927,6 @@ internal sealed class TexturePrefetch
             if (!file.Exists) return false;
             Length = file.Length;
             Time = file.LastWriteTimeUtc.Ticks;
-            Cached = TextureCache.Find(Path, Length, Time, "", false);
             Known = Read();
             if (Owner is { packing: true } && Known && Packable(Owner.maxSide))
             {
@@ -937,7 +936,9 @@ internal sealed class TexturePrefetch
                     PackedEntry.Height != (Padded ? High : BlockCodec.Align4(Height)))) PackedEntry = null;
                 Packed = Padded = false;
             }
-            else if (Owner is { packing: true } && !Known)
+            // The packed form always wins, see Arrange.
+            if (PackedEntry == null) Cached = TextureCache.Find(Path, Length, Time, "", false);
+            if (Owner is { packing: true } && !Known)
             {
                 PackedEntry = TextureCache.Find(Path, Length, Time, TextureCache.Packed, false);
                 if (PackedEntry != null) Cached = PackedEntry;
@@ -956,7 +957,7 @@ internal sealed class TexturePrefetch
         private bool Read()
         {
             if (Length is < 45 or > 256 << 20) return false;
-            using var input = File.OpenRead(Path);
+            using var input = TextureCache.Reader(Path, FileShare.Read, 4096);
             var header = new byte[33];
             return input.Read(header, 0, header.Length) == header.Length && Header(header, input);
         }
@@ -1137,7 +1138,7 @@ internal sealed class TexturePrefetch
         {
             // Rows are written with 3 or 4 bytes per pixel. Any other format has too little room for them.
             if (Format is not (TextureFormat.RGB24 or TextureFormat.RGBA32)) return false;
-            using (var file = File.OpenRead(Path))
+            using (var file = TextureCache.Reader(Path, FileShare.Read, 4096))
             {
                 if (file.Length != Length) return false;
                 Count = (int)Length;

@@ -184,6 +184,15 @@ internal sealed partial class VirtualFixture
                 string found = pixels == null ? "nothing" : Convert.ToBase64String(System.Security.Cryptography.SHA256.Create().ComputeHash(pixels), 0, 9);
                 Check(found == sum, $"JPEG with sampling {sampling:x}, native {native}: {found}");
             }
+            for (int i = 0; i < 60; i++)
+            {
+                var broken = Miniature.Jpeg(jfif, sampling);
+                broken[random.Next(20, broken.Length)] ^= (byte)(1 << random.Next(8));
+                if (i % 4 == 0) Array.Resize(ref broken, random.Next(45, broken.Length));
+                File.WriteAllBytes(path, broken);
+                byte[] slow = Read(path, TextureFormat.RGB24, false), fast = Read(path, TextureFormat.RGB24, true);
+                Check(slow == null == (fast == null) && (slow == null || slow.SequenceEqual(fast)), $"damaged JPEG with sampling {sampling:x}: {slow?.Length} and {fast?.Length} bytes");
+            }
         }
         // Every way to make the sides multiples of 4, against the whole image packed at once.
         int packed = 0;

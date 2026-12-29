@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using UnityEngine;
 
@@ -55,6 +56,25 @@ internal static unsafe class TextureCache
         catch (Exception ex) { Main.Warn($"Decoded images will not be kept on disk: {ex.Message}"); }
     }
 
+    [DllImport("kernel32", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern IntPtr CreateFileW(string path, uint access, FileShare share, IntPtr security, uint mode, uint flags, IntPtr template);
+    private static readonly bool windows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+
+    // Opens a file to read. On Windows, Mono asks for the attributes of a path several times before it opens it, and a
+    // chart has thousands of files. optional: null without an exception if there is none.
+    internal static FileStream Reader(string path, FileShare share, int buffer, bool optional = false)
+    {
+        if (windows)
+        {
+            var handle = CreateFileW(path, 0x80000000, share, IntPtr.Zero, 3, 0, IntPtr.Zero);
+#pragma warning disable CS0618 // Mono never closes the handle of the newer constructor.
+            if (handle != (IntPtr)(-1)) return new FileStream(handle, FileAccess.Read, true, buffer);
+#pragma warning restore CS0618
+        }
+        // Throws for a file that cannot be opened. Mono may take a path that Windows does not.
+        return optional && (windows || !File.Exists(path)) ? null : new FileStream(path, FileMode.Open, FileAccess.Read, share, buffer);
+    }
+
     // Added to the path. No file has such a name, so every form of an image keeps its own entry.
     internal const string Packed = "\nBC3", Clamped = "\nBC3 clamped", Repeated = "\nBC3 repeated";
 
@@ -106,9 +126,9 @@ internal static unsafe class TextureCache
         try
         {
             string name = Name(path + form, length, time);
-            if (!File.Exists(name)) return null;
+            using var file = Reader(name, FileShare.ReadWrite | FileShare.Delete, 8192, true);
+            if (file == null) return null;
             Entry entry;
-            using (var file = new FileStream(name, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 8192))
             using (var input = new BinaryReader(file, Encoding.UTF8))
             {
                 if (input.ReadUInt64() != Magic || input.ReadString() != path || input.ReadInt64() != length ||
@@ -147,7 +167,7 @@ internal static unsafe class TextureCache
     {
         int packed = entry.Sizes[block];
         if (buffer == null || buffer.Length < packed) buffer = new byte[Math.Max(packed, PixelCodec.Bound(Block))];
-        using (var file = new FileStream(entry.File, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1))
+        using (var file = Reader(entry.File, FileShare.ReadWrite | FileShare.Delete, 1))
         {
             file.Position = entry.Offsets[block];
             for (int at = 0; at < packed;)

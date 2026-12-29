@@ -295,13 +295,13 @@ internal sealed class VirtualFilterScheduler
         }
     }
 
-    internal void Tick(double song)
+    internal void Tick(double clock)
     {
         for (int i = count - 1; i >= 0; i--)
         {
             var lane = active[i];
             lane.Immediate = false;
-            lane.Write(lane.Tween.Sample(song, out bool complete));
+            lane.Write(lane.Tween.Sample(clock, out bool complete));
             if (complete) Remove(lane);
         }
     }

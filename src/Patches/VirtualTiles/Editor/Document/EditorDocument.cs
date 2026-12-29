@@ -157,7 +157,7 @@ internal sealed partial class EditorDocument
     // Another mod's decoder may write to what it is given.
     private static bool Lends => RenderGuard.Exclusive(HarmonyLib.AccessTools.DeclaredMethod(typeof(ffxMoveDecorationsPlus), "Decode"));
 
-    private static void BindRows(VirtualFloorStore store, State s, int start, bool play, bool lend)
+    private static void BindRows(VirtualFloorStore store, State s, int start, bool play, bool lend, Func<LevelEvent, LevelEvent> copier)
     {
         store.BeginRows(start, play);
         var activeTypes = new byte[256];
@@ -189,23 +189,31 @@ internal sealed partial class EditorDocument
                 }
                 int floor = first + row.Floor;
                 bool borrowed = play && row.Type is not (E.Twirl or E.PositionTrack);
-                store.EditorAction(floor, borrowed ? PlayCopy(row, floor, lend) :
+                store.EditorAction(floor, borrowed ? PlayCopy(row, floor, lend, copier) :
                     outline?.floor == floor ? outline : row.Value);
             }
         }
     }
 
-    // The decoration scheduler and preflight only read a move, and no native effect ever receives one.
-    private static LevelEvent PlayCopy(Item row, int floor, bool lend) =>
-        lend && row.Type == E.MoveDecorations && row.Value.floor == floor ? row.Value : row.Copy(floor);
+    // The decoration scheduler and preflight only read a move, and no native effect ever receives one. The same holds for
+    // the track evaluator and its events.
+    private static LevelEvent PlayCopy(in Item row, int floor, bool lend, Func<LevelEvent, LevelEvent> copier)
+    {
+        var value = row.Value;
+        if (value.floor == floor && (row.Type is E.MoveTrack or E.RecolorTrack || lend && row.Type == E.MoveDecorations)) return value;
+        var copy = Twin(value, copier);
+        copy.floor = floor;
+        return copy;
+    }
 
     private void Prepare(State s, int start, bool play, Dirty mask)
     {
-        Prepare(Store, s, current, start, play, play && Lends, mask);
+        Prepare(Store, s, current, start, play, play && Lends, play ? EventData.Copier() : null, mask);
         if (start == 0) Store.SetDefaults(Facade);
     }
 
-    private static void Prepare(VirtualFloorStore store, State s, State current, int start, bool play, bool lend, Dirty mask)
+    private static void Prepare(VirtualFloorStore store, State s, State current, int start, bool play, bool lend,
+        Func<LevelEvent, LevelEvent> copier, Dirty mask)
     {
         store.ResizeEditor(s.Count, play);
         store.LegacyPath = s.LegacyPath;
@@ -220,7 +228,7 @@ internal sealed partial class EditorDocument
                 Array.Copy(p.Angles, skip, store.AngleBuffer, s.First[i] + skip - 1, p.Length - skip);
             }
         }
-        if ((mask & Dirty.Program) != 0) BindRows(store, s, start, play, lend);
+        if ((mask & Dirty.Program) != 0) BindRows(store, s, start, play, lend, copier);
     }
 
     private Task Compute(int start, EditorClock clock, CancellationToken token)

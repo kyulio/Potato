@@ -448,6 +448,21 @@ internal sealed partial class VirtualFixture
             }
         }
 
+        // The clock of decorations and filters follows the frames while the audio clock steps back, and a seek counts from its own moment.
+        using (var s = Track(TrackAnimationType.None, TrackAnimationType2.None, pitch))
+        {
+            s.Seek(5, 1, sink, cal);
+            Check(Near((float)s.TweenClock, 1 / pitch), "seek clock");
+            s.Anchor(100000);
+            for (int i = 1; i < 60; i++)
+            {
+                double song = 1 + i * dt * pitch - (i % 7 == 0 ? .01 : 0);
+                s.SetFrame(s.VisualTime(song, true), (float)(100000 + i * dt), 100000 + i * dt, pitch, cal, 0, 0, false);
+                s.Advance(song, sink);
+                Check(Near((float)(s.TweenClock - 1 / pitch), (float)(i * dt), 1e-5f), "tween clock left the frame time");
+            }
+        }
+
         // 3. After a checkpoint seek, song time starts below the seek time.
         using (var s = Track(TrackAnimationType.None, TrackAnimationType2.None, pitch,
             Range(E.MoveTrack, 4, 0, new() { ["positionOffset"] = new Vector2(0, 5) })))

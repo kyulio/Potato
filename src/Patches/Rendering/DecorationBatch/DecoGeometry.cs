@@ -823,7 +823,6 @@ internal static partial class DecoBatch
             Occlude();
             DecoGpuStats.End(DecoGpuStats.Stage.Occlude);
             ShareGrabs();
-            MergeSoft();
             dirtyCount = 0;
         }
 

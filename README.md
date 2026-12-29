@@ -100,13 +100,13 @@ This makes `bin/Release/Potato.zip`. The same zip is for Windows, macOS and Linu
 2. Unpack `Potato.zip` into `Mods/` under the game directory.
 3. Launch the game and enable **Potato** in Unity Mod Manager.
 
-`PotatoNative.dll` is optional and makes image decoding faster on 64-bit Windows. Other systems ignore it and use the decoders in `Potato.dll` or system libraries. Players need no .NET for it. To put it into the zip, install the .NET 10 SDK and the C++ tools of Visual Studio on Windows, and run this before the build:
+The native libraries (`PotatoNative.dll`, `.so` and `.dylib`) are optional and make image decoding faster. Without them the decoders in `Potato.dll` or system libraries work. To put them into the zip, install [zig](https://ziglang.org) 0.17, which builds them for all systems on any system, and run this before the build:
 
 ```sh
-dotnet publish native/PotatoNative.csproj -c Release
+bash native/build.sh
 ```
 
-The build takes the file from `native/bin/Release/net10.0/win-x64/publish/`. On macOS or Linux, copy one built on Windows there.
+macOS may refuse a library that came through a browser. Potato then leaves it alone.
 
 ## License
 

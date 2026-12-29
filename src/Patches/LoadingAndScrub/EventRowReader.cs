@@ -183,6 +183,8 @@ internal sealed unsafe class EventRowReader
                 while (field < common.Length && (common[field].Length != klen || !key.SequenceEqual(common[field]))) field++;
             if (slot >= 0)
             {
+                // Outline refuses this row anyway.
+                if (outline && slots[slot] == plan.Image) return null;
                 byte* value = at;
                 if (!Value(slots[slot], plan.Tag, out slots[slot].Value)) return null;
                 slots[slot].Row = number;

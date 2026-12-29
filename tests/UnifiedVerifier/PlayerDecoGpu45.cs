@@ -675,7 +675,7 @@ public static partial class PlayerCheck
             }
             Occlusion70();
             yield return null;
-            Check(!Resources.FindObjectsOfTypeAll<MeshRenderer>().Any(r => r.name is "Decoration batch" or "Decoration occluders" or "Decoration merge"), "live pages after unload");
+            Check(!Resources.FindObjectsOfTypeAll<MeshRenderer>().Any(r => r.name is "Decoration batch" or "Decoration occluders"), "live pages after unload");
             AccessTools.Field(typeof(DecoBatch), "legacyProgram").SetValue(null, program45);
             Geometry45();
             yield return null;
