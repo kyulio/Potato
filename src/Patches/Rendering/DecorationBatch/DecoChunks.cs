@@ -508,13 +508,13 @@ internal static partial class DecoBatch
 
         // The smallest program for the visible images of a draw: for None, 1..4 (plain) and 5..8 (cells);
         // for Blend != None, 0 (grab), 1 (grab+cells), 2..5 (hardware linear blend 1/8-tex without/with cells).
-        // Looks at the keys of hidden images too. One that shows again keeps its key, and nothing asks here then.
+        // Looks at the first Used keys. An image behind them that shows again keeps its key, so more of them ask again.
         private static int Small(in Run run, int bound, bool hwBlend)
         {
             if (run.Blend != DecorationBlendMode.None)
             {
                 bool hasCells = false;
-                for (int i = 0; i < run.Keys.Length; i++)
+                for (int i = 0; i < run.Used; i++)
                 {
                     ref var key = ref run.Keys[i];
                     if (key.End == 0 || EmptyCells(key.Texture, Vector2.one) is not (> 0 and var column)) continue;
@@ -538,7 +538,7 @@ internal static partial class DecoBatch
             }
             if (smallPrograms == null) return 0;
             bool lookup = false;
-            for (int i = 0; i < run.Keys.Length; i++)
+            for (int i = 0; i < run.Used; i++)
             {
                 ref var key = ref run.Keys[i];
                 if (key.End == 0) continue;
@@ -940,7 +940,8 @@ internal static partial class DecoBatch
             private readonly int[] layers;
             private int layer = -1, submitted;
             // The size of the program that each draw has.
-            private int[] small = Array.Empty<int>();
+            // The program of each draw, and how many of its keys that choice looked at.
+            private int[] small = Array.Empty<int>(), looked = Array.Empty<int>();
             private bool grabs, hwBlend, wantsGrab, grabShared, hasActiveBox, hasBlendedBox;
             private volatile bool moved, boxDirty = true;
             private float boxX0, boxY0, boxX1, boxY1, blendX0, blendY0, blendX1, blendY1;
@@ -1247,12 +1248,18 @@ internal static partial class DecoBatch
             }
 
             // The smaller programs do not know the blocks of DecoSpans.cs.
-            private int Program(in Run run, int bound) => spans && run.Blend == DecorationBlendMode.None ? 0 : Small(run, bound, hwBlend);
+            private int Program(int i, int bound)
+            {
+                ref var run = ref page.Runs[i];
+                if (looked.Length <= i) Array.Resize(ref looked, page.Runs.Length);
+                looked[i] = run.Used;
+                return spans && run.Blend == DecorationBlendMode.None ? 0 : Small(run, bound, hwBlend);
+            }
 
             private void Bind(View v, int count, bool grabbing)
             {
                 materials.Clear();
-                for (int i = 0; i < count; i++) materials.Add(v.Variant(page.Runs[i], true, small[i] = Program(page.Runs[i], 0)));
+                for (int i = 0; i < count; i++) materials.Add(v.Variant(page.Runs[i], true, small[i] = Program(i, 0)));
                 if (grabbing) materials.Add(grab);
                 Renderer.SetSharedMaterials(materials);
                 for (int i = 0; i < count; i++)
@@ -1329,8 +1336,8 @@ internal static partial class DecoBatch
                     ref var run = ref page.Runs[i];
                     if (i < submitted)
                     {
-                        if (modeChanged || (change & DecoPage.KeyChanged) != 0 || run.Used > Capacity(small[i], run.Blend))
-                            small[i] = Program(run, modeChanged ? 0 : small[i]);
+                        if (modeChanged || (change & DecoPage.KeyChanged) != 0 || run.Used > looked[i])
+                            small[i] = Program(i, modeChanged ? 0 : small[i]);
                         rebind |= !ReferenceEquals(materials[i], v.Variant(run, true, small[i]));
                     }
                     if (resized || (change & DecoPage.RangeChanged) != 0) Range(i, run, bounds);
