@@ -161,6 +161,7 @@ internal sealed partial class DecoStore
         CreateObjects();
         OrderNatives();
         DecoBatch.Bind(this);
+        if (!Editing) PrepareGroups();
         Camera.onPreCull += Draw;
     }
 
