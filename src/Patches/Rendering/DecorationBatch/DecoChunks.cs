@@ -508,12 +508,13 @@ internal static partial class DecoBatch
 
         // The smallest program for the visible images of a draw: for None, 1..4 (plain) and 5..8 (cells);
         // for Blend != None, 0 (grab), 1 (grab+cells), 2..5 (hardware linear blend 1/8-tex without/with cells).
+        // Looks at the keys of hidden images too. One that shows again keeps its key, and nothing asks here then.
         private static int Small(in Run run, int bound, bool hwBlend)
         {
             if (run.Blend != DecorationBlendMode.None)
             {
                 bool hasCells = false;
-                for (int i = 0; i < run.Used; i++)
+                for (int i = 0; i < run.Keys.Length; i++)
                 {
                     ref var key = ref run.Keys[i];
                     if (key.End == 0 || EmptyCells(key.Texture, Vector2.one) is not (> 0 and var column)) continue;
@@ -537,7 +538,7 @@ internal static partial class DecoBatch
             }
             if (smallPrograms == null) return 0;
             bool lookup = false;
-            for (int i = 0; i < run.Used; i++)
+            for (int i = 0; i < run.Keys.Length; i++)
             {
                 ref var key = ref run.Keys[i];
                 if (key.End == 0) continue;
