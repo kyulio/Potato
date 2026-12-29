@@ -97,8 +97,6 @@ internal static partial class DecoBatch
         internal Vector2 TrimOrigin, TrimScale = Vector2.one;
         internal bool Alternate, AllEmpty;
         internal OpaqueParts Opaque;
-        // See DecoSpans.cs.
-        internal uint[] Filled;
         // The same image without its transparent border, for the rows that may leave it out.
         internal Shape Trimmed;
 

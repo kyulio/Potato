@@ -1,8 +1,6 @@
 // Unity GLCore ports of Sprites/Tile (MODERN 0), the unblended variant of
 // Hidden/BlendModes/VisualDeco/Grab (MODERN 1) and Hidden/BlendModes/SpritesDefault/Grab (BLEND 1-6). Expression order matches the donors.
 // in_POSITION0 is (slot * 4 + corner, first opacity vector, first texture index vector).
-// In DecoLegacy, a second value of 1 marks a corner of a block inside the quad (DecoSpans.cs). in_TEXCOORD0 is then its UV and
-// its place on the edges from the first corner to the second and to the fourth.
 // Its w is the depth of the page, for DecoOcclusion.cs. It never holds a position. A draw binds up to 8 textures and each quad selects one.
 #ifdef VERTEX
 #version 150
@@ -56,12 +54,6 @@ void main() {
     bool mirrored = u.x * v.y - u.y * v.x > 0.0;
     if (mirrored && (corner & 1) != 0) corner = 4 - corner;
     vec3 p = _PotatoData_buf[first + corner].xyz;
-#if !MODERN && !BLEND
-    if (in_POSITION0.y != 0.0) {
-        p = a.xyz + (b.xyz - a.xyz) * in_TEXCOORD0.z + (d.xyz - a.xyz) * in_TEXCOORD0.w;
-        mirrored = false;
-    }
-#endif
     vec4 world = p.yyyy * hlslcc_mtx4x4unity_ObjectToWorld[1];
     world = hlslcc_mtx4x4unity_ObjectToWorld[0] * p.xxxx + world;
     world = hlslcc_mtx4x4unity_ObjectToWorld[2] * p.zzzz + world;

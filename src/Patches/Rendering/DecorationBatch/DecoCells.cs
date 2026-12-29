@@ -23,7 +23,6 @@ internal static partial class DecoBatch
         internal bool Ready, AllEmpty, HasTrim;
         internal RectInt Trim;
         internal RectInt[] Opaque;
-        internal uint[] Filled;
     }
 
     // By instance ID, because a reference from here would keep textures that the game has dropped. The editor scans the images
@@ -89,8 +88,6 @@ internal static partial class DecoBatch
             if (!cellMeta.TryGetValue(shape.Texture.GetInstanceID(), out var info) || !info.Ready) continue;
             if (info.Opaque != null && shape.Opaque == null)
                 shape.Opaque = new OpaqueParts { Requested = true, Ready = true, Rects = info.Opaque };
-            shape.Filled = info.Filled;
-            if (shape.Trimmed != null) shape.Trimmed.Filled = info.Filled;
             if (info.AllEmpty) { shape.AllEmpty = true; continue; }
             if (info.HasTrim && shape.Extent.Equals(Vector2.one) && (!repeats.TryGetValue(shape.Texture, out int bits) || bits == 0))
                 shape.Trim(info.Trim);
@@ -150,8 +147,7 @@ internal static partial class DecoBatch
                 AllEmpty = empty == OpaqueCells * OpaqueCells,
                 HasTrim = maxX >= minX && trim.width * trim.height < OpaqueCells * OpaqueCells * 3 / 4,
                 Trim = trim,
-                Opaque = opaqueRects,
-                Filled = FilledBlocks(i => data[i].r != 0)
+                Opaque = opaqueRects
             };
         });
         return 0;

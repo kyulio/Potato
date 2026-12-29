@@ -32,7 +32,6 @@ internal sealed partial class VirtualFixture
             FocusSize();
             Hooks45();
             MaskBoxes();
-            BlockParts();
             FastPaths45();
         }
         finally
@@ -395,7 +394,7 @@ internal sealed partial class VirtualFixture
                     Check(small(run with { Blend = DecorationBlendMode.LinearDodge }, 0, true) == (used == 1 ? (empty == 1 ? 3 : 2) : (empty == 1 ? 5 : 4)), "hw add program selection");
                     Check(small(run with { Blend = DecorationBlendMode.Screen }, 0, true) == (empty == 1 ? 5 : 4), "hw screen program selection");
                 }
-            // Only the full program knows the parts of an image and the empty parts below the first line of blocks.
+            // Only the full program knows the empty parts below the first line of blocks.
             var slotsType = view.GetNestedType("Slots", AccessTools.all);
             var draws = System.Runtime.Serialization.FormatterServices.GetUninitializedObject(slotsType);
             var parts = System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(DecoBatch.DecoPage));
@@ -405,8 +404,6 @@ internal sealed partial class VirtualFixture
             AccessTools.Field(slotsType, "looked").SetValue(draws, new int[0]);
             int Program(int bound) => (int)AccessTools.DeclaredMethod(slotsType, "Program").Invoke(draws, new object[] { 0, bound });
             Check(Program(0) == 6 && ((int[])AccessTools.Field(slotsType, "looked").GetValue(draws))[0] == 2, "program of a draw");
-            AccessTools.Field(slotsType, "spans").SetValue(draws, true);
-            Check(Program(0) == 0 && Program(6) == 0, "parts of an image need the full program");
             int known = textures[3].GetInstanceID();
             slots[known] = 257;
             Check(small(one, 0, false) == 0 && small(one, 6, false) == 0, "empty parts below the first line need the full program");
