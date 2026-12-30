@@ -401,6 +401,7 @@ internal static partial class DecoBatch
                 }
                 catch (Exception ex)
                 {
+                    for (int i = 0; i < ring.Length; i++) { ring[i]?.Dispose(); ring[i] = null; }
                     if (records.IsCreated) records.Dispose();
                     if (tail.IsCreated) tail.Dispose();
                     recordPtr = null;
@@ -451,6 +452,7 @@ internal static partial class DecoBatch
                     try
                     {
                         page.Create(this);
+                        page.KeepSpans(this);
                         chunks[i] = direct[i] = page;
                         if (page.HasBlended) blendedList.Add(page);
                     }
@@ -516,12 +518,7 @@ internal static partial class DecoBatch
                 for (int i = 0; i < run.Used; i++)
                 {
                     ref var key = ref run.Keys[i];
-                    if (key.End == 0 || EmptyCells(key.Texture, Vector2.one) is not (> 0 and var column)) continue;
-                    hasCells = column <= CellColumns;
-                    if (hasCells) continue;
-                    // These programs only read the first line of blocks. Without the lookup they need none.
-                    bound = 0;
-                    break;
+                    if (key.End != 0 && EmptyCells(key.Texture, Vector2.one) != 0) { hasCells = true; break; }
                 }
                 if (hwBlend)
                 {
@@ -542,10 +539,7 @@ internal static partial class DecoBatch
                 ref var key = ref run.Keys[i];
                 if (key.End == 0) continue;
                 if (!key.Smooth) return 0;
-                int column = EmptyCells(key.Texture, key.Tile);
-                // Only the largest program knows the blocks below the first line.
-                if (column > CellColumns) return 0;
-                lookup |= column != 0;
+                lookup |= EmptyCells(key.Texture, key.Tile) != 0;
             }
             if (run.Used <= Capacity(bound, run.Blend) && bound != 0 && (bound > 4 || !lookup)) return bound;
             return (run.Used <= 1 ? 1 : run.Used == 2 ? 2 : run.Used <= 4 ? 3 : 4) + (lookup ? 4 : 0);
@@ -689,6 +683,7 @@ internal static partial class DecoBatch
         {
             for (int i = 0; i < touched; i++) chunks[dirtyChunks[i]].Update(this);
             touched = 0;
+            SyncSpans();
             if (hwBlendPrograms != null)
                 for (int i = 0; i < blendedPages.Length; i++)
                 {
@@ -882,13 +877,14 @@ internal static partial class DecoBatch
 
             // Quads never move in the vertex buffer order, so indices are written once.
             // The three zeros at the end make a triangle without pixels.
-            protected void Indices(int size)
+            protected void Indices(int size, int more = 0)
             {
-                bool large = size > 16383;
-                mesh.SetIndexBufferParams(size * 6 + 3, large ? IndexFormat.UInt32 : IndexFormat.UInt16);
-                var indices = new int[size * 6 + 3];
-                for (int i = 0, j = 0; i < size * 4; i += 4)
+                bool large = size + more > 16383;
+                mesh.SetIndexBufferParams((size + more) * 6 + 3, large ? IndexFormat.UInt32 : IndexFormat.UInt16);
+                var indices = new int[(size + more) * 6 + 3];
+                for (int i = 0, j = 0; i < (size + more) * 4; i += 4)
                 {
+                    if (i == size * 4 && more != 0) j += 3;
                     indices[j++] = i;
                     indices[j++] = i + 1;
                     indices[j++] = i + 2;
@@ -980,13 +976,25 @@ internal static partial class DecoBatch
 
             internal void Create(View v)
             {
-                int size = members.Length;
-                var corners = new Vector4[size * 4];
-                for (int i = 0; i < corners.Length; i++) corners[i] = new(v.places[first + (i >> 2)] * 4 + (i & 3), 0, v.slots * 4, depth);
-                mesh.SetVertexBufferParams(size * 4, Layout);
+                FindBlocks(v);
+                int size = members.Length, more = blocks == null ? 0 : firstBlock[size];
+                var corners = new Vector4[(size + more) * 4];
+                for (int i = 0; i < size * 4; i++) corners[i] = new(v.places[first + (i >> 2)] * 4 + (i & 3), 0, v.slots * 4, depth);
+                mesh.SetVertexBufferParams((size + more) * 4, Layout);
+                if (more != 0)
+                {
+                    // A second value of 1 tells the program that the corner lies inside the quad.
+                    var parts = new Vector4[more * 4];
+                    for (int i = 0; i < size; i++)
+                    {
+                        WriteSpan(i, parts, firstBlock[i] * 4);
+                        for (int k = firstBlock[i] * 4; k < firstBlock[i + 1] * 4; k++) corners[size * 4 + k] = new(v.places[first + i] * 4, 1, v.slots * 4, depth);
+                    }
+                    mesh.SetVertexBufferData(parts, 0, size * 4, parts.Length, 1, Flags);
+                }
                 mesh.SetVertexBufferData(corners, 0, 0, corners.Length, 0, Flags);
                 mesh.SetVertexBufferData(uv, 0, 0, uv.Length, 1, Flags);
-                Indices(size);
+                Indices(size, more);
                 Submeshes(page.Runs.Length + 1);
             }
 
@@ -1039,6 +1047,7 @@ internal static partial class DecoBatch
                             images[offset] = image;
                             Texture(offset);
                             mesh.SetVertexBufferData(uv, offset * 4, offset * 4, 4, 1, Flags);
+                            UpdateSpan(offset);
                             compile |= !page.Rekey(offset, Key(offset));
                         }
                         if (masks[offset] != s.Mask)
@@ -1323,7 +1332,7 @@ internal static partial class DecoBatch
                             small[i] = Program(i, modeChanged ? 0 : small[i]);
                         rebind |= !ReferenceEquals(materials[i], v.Variant(run, true, small[i]));
                     }
-                    if (resized || (change & DecoPage.RangeChanged) != 0) Submesh(i, run, bounds);
+                    if (resized || (change & DecoPage.RangeChanged) != 0) Range(i, run, bounds);
                 }
                 if (grabbing) mesh.SetSubMesh(count, new SubMeshDescriptor(members.Length * 6, 3) { vertexCount = 4, bounds = bounds }, Flags);
                 submitted = total;

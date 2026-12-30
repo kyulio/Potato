@@ -49,6 +49,9 @@ internal sealed partial class VirtualFixture
                     Check(d.Status == LoadResult.Successful && Raw(d.Settings), "raw control characters: " + d.Reason);
             Check(Raw(StreamingChartLoader.ScanSettingsOnly(path)), "raw control characters in the level list");
             Check(Raw(((Dictionary<string, object>)FastJsonParser.Parse(raw))["settings"]), "raw control characters in the whole chart");
+            // The level list shows a chart with a byte that is not UTF-8, as the stock list does.
+            File.WriteAllBytes(path, System.Text.Encoding.GetEncoding(28591).GetBytes("{\"settings\":{\"version\":13,\"artist\":\"caf\xe9\"},\"actions\":[]}"));
+            Check(Equals(VirtualTileModule.Settings(path)["artist"], "caf" + (char)0xfffd), "level list and a byte that is not UTF-8");
             foreach (string mark in new[] { "\t", "\x01" })
             {
                 string cut = raw.Substring(0, raw.IndexOf(mark) + 1);

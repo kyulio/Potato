@@ -1127,7 +1127,7 @@ internal sealed partial class VirtualFloorStore
                 rainbow.a = paint.Alpha;
                 return rainbow;
             case TrackColorType.Switch: return t % d < d / 2f ? paint.A : paint.B;
-            case TrackColorType.Glow: return Color.Lerp(paint.A, paint.B, (1f - (float)Math.Cos((float)T * (t / d))) / 2f);
+            case TrackColorType.Glow: return Color.LerpUnclamped(paint.A, paint.B, (1f - (float)Math.Cos((float)T * (t / d))) / 2f);
             case TrackColorType.Blink: return Color.Lerp(paint.A, paint.B, t % d / d);
             case TrackColorType.Volume:
                 return Color.Lerp(paint.A, paint.B, paint.Pulse == TrackColorPulse.None ? volume : VolumeAt(time - (d - offset)));

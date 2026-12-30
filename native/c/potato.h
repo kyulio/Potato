@@ -66,15 +66,17 @@ INLINE i32x4 pairs(i16x8 a, i16x8 b)
 
 // blocks.c: BC3 of four rows of RGBA. The width is a multiple of 4.
 void blocks_row(const byte *rows, ptrdiff_t stride, int width, byte *to);
+// bc7.c: the same as BC7.
+void bc7_row(const byte *rows, ptrdiff_t stride, int width, byte *to);
 // RGB to opaque RGBA.
 void widen(const byte *from, byte *to, int width);
 
-// packer.c: takes the rows of an image as RGBA, the top one (y = height - 1) first, and writes them as BC3 whose sides are
+// packer.c: takes the rows of an image as RGBA, the top one (y = height - 1) first, and writes them as BC3 or BC7 whose sides are
 // multiples of 4. Holds a few rows only. The blocks are those that TexturePrefetch.Pack makes of the whole image.
 typedef struct packer packer;
 // How the sides become multiples of 4: the last column and row repeat, or those on the other side of a repeating texture do
 // for the first half of the added ones, or the image is resized.
-enum { EDGE, WRAP, RESIZE };
+enum { EDGE, WRAP, RESIZE, BC7 = 8 };
 packer *packer_new(int width, int height, int wide, int high, int mode, byte *blocks);
 void packer_free(packer *p);
 // Where row y belongs. The rows that packer_done has not taken yet stay.
@@ -93,6 +95,6 @@ int inflater_read(inflater *s, byte *to, int room);
 // Whether the stream has ended with a correct checksum and nothing follows it.
 bool inflater_finished(const inflater *s);
 
-// step: bytes per pixel of the result, 3 or 4, or how the packer makes it BC3 with the sides wide and high.
+// step: bytes per pixel of the result, 3 or 4, or how the packer makes it BC3 with the sides wide and high. BC7 added: that.
 bool png_decode(const byte *file, int length, int width, int height, int kind, int step, byte *pixels, int wide, int high);
 bool jpeg_decode(const byte *file, int length, int width, int height, int step, byte *pixels, int wide, int high);

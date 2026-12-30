@@ -1,4 +1,4 @@
-// Direct3D 11 and Metal port of DecoQuad.glsl. Keep the two files in step.
+// Shared counterpart of DecoQuad.glsl. Keep the two files in step.
 // DecoLegacy.shader and DecoModern.shader set MODERN and BLEND and include this file.
 // The game allocates the buffer with a 4-byte stride, which Direct3D 11 must match.
 #include "UnityCG.cginc"
@@ -74,6 +74,12 @@ Varyings vert(Attributes v) {
     bool mirrored = s.x * t.y - s.y * t.x > 0.0;
     if (mirrored && (corner & 1) != 0) corner = 4 - corner;
     float3 p = corner == 0 ? a.xyz : corner == 1 ? b.xyz : corner == 2 ? c.xyz : d.xyz;
+#if !MODERN && !BLEND
+    if (v.position.y != 0.0) {
+        p = a.xyz + (b.xyz - a.xyz) * v.uv.z + (d.xyz - a.xyz) * v.uv.w;
+        mirrored = false;
+    }
+#endif
     o.position = mul(unity_MatrixVP, mul(unity_ObjectToWorld, float4(p, 1.0)));
     if (_Depth != 0.0)
 #if UNITY_REVERSED_Z
@@ -164,7 +170,8 @@ bool Empty(int cells, float2 uv, float2 tile) {
     int2 cell = int2(floor(uv * 64.0));
     // Without tiling, a coordinate that rounds past the edge still reads the last texel.
     cell = int2(tile.x == 1.0 ? clamp(cell.x, 0, 63) : cell.x & 63, tile.y == 1.0 ? clamp(cell.y, 0, 63) : cell.y & 63);
-    return _Cells.Load(int3((cells - 1) * 64 + cell.x, cell.y, 0)).x > 0.5;
+    int index = cells - 1;
+    return _Cells.Load(int3(int2(index & 255, index >> 8) * 64 + cell, 0)).x > 0.5;
 }
 #endif
 float4 frag(Varyings i) : SV_Target0 {

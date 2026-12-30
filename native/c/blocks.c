@@ -97,8 +97,26 @@ INLINE uint32_t finish(uint32_t first, uint32_t second, int *start, int *er, int
     return *er * *er + *eg * *eg + *eb * *eb;
 }
 
-// No pixel is transparent and at least one channel has two values.
-INLINE uint64_t opaque(const u32x4 *p, uint32_t lowest, uint32_t highest)
+// The least and the most of every channel.
+INLINE uint32_t bottom(u32x4 a, u32x4 b, u32x4 c, u32x4 d)
+{
+    u32x4 v = (u32x4)least(least((u8x16)a, (u8x16)b), least((u8x16)c, (u8x16)d));
+    v = (u32x4)least((u8x16)v, (u8x16)shuffle(v, v, 2, 3, 0, 1));
+    return ((u32x4)least((u8x16)v, (u8x16)shuffle(v, v, 1, 0, 3, 2)))[0];
+}
+
+INLINE uint32_t top(u32x4 a, u32x4 b, u32x4 c, u32x4 d)
+{
+    u32x4 v = (u32x4)most(most((u8x16)a, (u8x16)b), most((u8x16)c, (u8x16)d));
+    v = (u32x4)most((u8x16)v, (u8x16)shuffle(v, v, 2, 3, 0, 1));
+    return ((u32x4)most((u8x16)v, (u8x16)shuffle(v, v, 1, 0, 3, 2)))[0];
+}
+
+INLINE f32x4 choose(i32x4 mask, f32x4 a, float b) { return (f32x4)((mask & (i32x4)a) | (~mask & (i32x4)all(b))); }
+
+// At least one channel has two values. Only the pixels that show, count of them, decide the two ends. lowest and highest
+// are those of these pixels.
+INLINE uint64_t line(const u32x4 *p, uint32_t lowest, uint32_t highest, int count)
 {
     // Sixteen reds, greens and blues.
     u32x4 q[4];
@@ -106,19 +124,35 @@ INLINE uint64_t opaque(const u32x4 *p, uint32_t lowest, uint32_t highest)
     u32x4 ab = shuffle(q[0], q[1], 0, 4, 1, 5), cd = shuffle(q[2], q[3], 0, 4, 1, 5);
     u8x16 reds = (u8x16)shuffle(ab, cd, 0, 1, 4, 5), greens = (u8x16)shuffle(ab, cd, 2, 3, 6, 7),
         blues = (u8x16)shuffle(shuffle(q[0], q[1], 2, 6, 3, 7), shuffle(q[2], q[3], 2, 6, 3, 7), 0, 1, 4, 5);
-    int r = sum(reds), g = sum(greens), b = sum(blues);
+    u8x16 seen = (u8x16)((u8x16)shuffle(shuffle(q[0], q[1], 2, 6, 3, 7), shuffle(q[2], q[3], 2, 6, 3, 7), 2, 3, 6, 7) != 0);
+    if (count == 16) seen = ~(u8x16){ 0 };
+    u8x16 rs = reds & seen, gs = greens & seen, bs = blues & seen;
+    int r = sum(rs), g = sum(gs), b = sum(bs);
     int dr = (int)(highest & 255) - (int)(lowest & 255), dg = (int)(highest >> 8 & 255) - (int)(lowest >> 8 & 255), db = (int)(highest >> 16 & 255) - (int)(lowest >> 16 & 255);
     int widest = dr >= dg ? dr >= db ? 0 : 2 : dg >= db ? 1 : 2;
     u8x16 wide = widest == 0 ? reds : widest == 1 ? greens : blues;
     int16_t middle = (int16_t)(widest == 0 ? r : widest == 1 ? g : b);
-    i16x8 rl = low(reds), rh = high(reds), gl = low(greens), gh = high(greens), bl = low(blues), bh = high(blues), dl = (low(wide) << 4) - middle, dh = (high(wide) << 4) - middle;
-    int cr = total(pairs(rl, dl) + pairs(rh, dh)), cg = total(pairs(gl, dl) + pairs(gh, dh)), cb = total(pairs(bl, dl) + pairs(bh, dh));
+    i16x8 rl = low(reds), rh = high(reds), gl = low(greens), gh = high(greens), bl = low(blues), bh = high(blues), dl = low(wide) * (int16_t)count - middle, dh = high(wide) * (int16_t)count - middle;
+    int cr = total(pairs(low(rs), dl) + pairs(high(rs), dh)), cg = total(pairs(low(gs), dl) + pairs(high(gs), dh)), cb = total(pairs(low(bs), dl) + pairs(high(bs), dh));
     float scale = 1.f / (widest == 0 ? cr : widest == 1 ? cg : cb), x = cr * scale, y = cg * scale, z = cb * scale;
-    float share = 1.f / 16, mr = r * share, mg = g * share, mb = b * share, zero = mr * x + mg * y + mb * z;
+    float share = 1.f / count, mr = r * share, mg = g * share, mb = b * share, zero = mr * x + mg * y + mb * z;
     f32x4 xs = all(x), ys = all(y), zs = all(z);
     f32x4 e = floats(rl) * xs + floats(gl) * ys + floats(bl) * zs, f = upper(rl) * xs + upper(gl) * ys + upper(bl) * zs,
         h = floats(rh) * xs + floats(gh) * ys + floats(bh) * zs, k = upper(rh) * xs + upper(gh) * ys + upper(bh) * zs;
-    f32x4 under = least(least(e, f), least(h, k)), over = most(most(e, f), most(h, k));
+    f32x4 under, over;
+    if (count == 16)
+    {
+        under = least(least(e, f), least(h, k));
+        over = most(most(e, f), most(h, k));
+    }
+    else
+    {
+        i32x4 m[4];
+        for (int i = 0; i < 4; i++) m[i] = (i32x4)(p[i] >> 24 != 0);
+        const float far = 3.40282347e38f;
+        under = least(least(choose(m[0], e, far), choose(m[1], f, far)), least(choose(m[2], h, far), choose(m[3], k, far)));
+        over = most(most(choose(m[0], e, -far), choose(m[1], f, -far)), most(choose(m[2], h, -far), choose(m[3], k, -far)));
+    }
     under = least(under, shuffle(under, under, 2, 3, 0, 1));
     over = most(over, shuffle(over, over, 2, 3, 0, 1));
     float from = under[0] < under[1] ? under[0] : under[1], to = over[0] > over[1] ? over[0] : over[1], length = 1 / (x * x + y * y + z * z);
@@ -153,66 +187,43 @@ INLINE uint64_t opaque(const u32x4 *p, uint32_t lowest, uint32_t highest)
 }
 
 // Some pixels are transparent. Their colors only show where filtering mixes them with a neighbour.
-static uint64_t hidden(const byte *p)
+static uint64_t hidden(const u32x4 *p, uint32_t highest)
 {
-    const byte *end = p + 64;
-    int r = 0, g = 0, b = 0, r0 = 255, g0 = 255, b0 = 255, r1 = 0, g1 = 0, b1 = 0, count = 0, hr = 0, hg = 0, hb = 0;
-    for (const byte *q = p; q < end; q += 4)
+    if (highest >> 24 == 0)
     {
-        int x = q[0], y = q[1], z = q[2];
-        if (q[3] == 0)
+        uint32_t back = 0;
+        for (int c = 0; c < 3; c++)
         {
-            hr += x; hg += y; hb += z;
-            continue;
+            int all = 0;
+            for (int i = 0; i < 4; i++) all += sum((u8x16)(p[i] >> (c * 8) & 255));
+            back |= (uint32_t)(all / 16) << (c * 8);
         }
-        count++;
-        r += x; g += y; b += z;
-        r0 = min(r0, x); r1 = max(r1, x);
-        g0 = min(g0, y); g1 = max(g1, y);
-        b0 = min(b0, z); b1 = max(b1, z);
+        return solid(back);
     }
-    if (count == 0 || r1 - r0 + g1 - g0 + b1 - b0 == 0)
+    u32x4 seen[4], show = { 0 };
+    for (int i = 0; i < 4; i++)
     {
-        // One visible color: the other end is free for the transparent pixels.
-        int seen = count == 0 ? 0 : r0 | g0 << 8 | b0 << 16, left = 16 - count, back = hr / left | hg / left << 8 | hb / left << 16;
-        if (count == 0 || back == seen) return solid(back);
-        uint32_t near = narrow(r0, g0, b0), far = narrow(back & 255, back >> 8 & 255, back >> 16);
-        uint64_t picks = 0;
-        for (int i = 0; i < 16; i++) if (p[i * 4 + 3] == 0) picks |= 1ULL << (32 + i * 2);
-        return (near | far << 16) | picks;
+        seen[i] = (u32x4)(p[i] >> 24 != 0);
+        show -= seen[i];
     }
-    int widest = r1 - r0 >= g1 - g0 ? r1 - r0 >= b1 - b0 ? 0 : 2 : g1 - g0 >= b1 - b0 ? 1 : 2;
-    int middle = widest == 0 ? r : widest == 1 ? g : b, cr = 0, cg = 0, cb = 0;
-    for (const byte *q = p; q < end; q += 4)
+    int count = total((i32x4)show);
+    uint32_t lowest = bottom(p[0] | ~seen[0], p[1] | ~seen[1], p[2] | ~seen[2], p[3] | ~seen[3]);
+    highest = top(p[0] & seen[0], p[1] & seen[1], p[2] & seen[2], p[3] & seen[3]);
+    if (((lowest ^ highest) & 0xffffff) != 0) return line(p, lowest, highest, count);
+    // One visible color: the other end is free for the transparent pixels.
+    const byte *from = (const byte *)p;
+    int hr = 0, hg = 0, hb = 0, left = 16 - count, r = lowest & 255, g = lowest >> 8 & 255, b = lowest >> 16 & 255;
+    uint64_t picks = 0;
+    for (int i = 0; i < 16; i++)
     {
-        if (q[3] == 0) continue;
-        int d = q[widest] * count - middle;
-        cr += q[0] * d; cg += q[1] * d; cb += q[2] * d;
+        const byte *q = from + i * 4;
+        if (q[3] != 0) continue;
+        hr += q[0]; hg += q[1]; hb += q[2];
+        picks |= 1ULL << (32 + i * 2);
     }
-    float scale = 1.f / (widest == 0 ? cr : widest == 1 ? cg : cb), x = cr * scale, y = cg * scale, z = cb * scale;
-    float share = 1.f / count, mr = r * share, mg = g * share, mb = b * share, zero = mr * x + mg * y + mb * z;
-    float from = 3.40282347e38f, to = -3.40282347e38f;
-    for (const byte *q = p; q < end; q += 4)
-    {
-        if (q[3] == 0) continue;
-        float t = q[0] * x + q[1] * y + q[2] * z;
-        if (t < from) from = t;
-        if (t > to) to = t;
-    }
-    float length = 1 / (x * x + y * y + z * z);
-    from = (from - zero) * length;
-    to = (to - zero) * length;
-    uint32_t first = narrow(mr + x * to, mg + y * to, mb + z * to), second = narrow(mr + x * from, mg + y * from, mb + z * from);
-    if (first == second) return first | second << 16;
-    int start, er, eg, eb;
-    float by = 3.f / (int)finish(first, second, &start, &er, &eg, &eb);
-    uint32_t steps = 0;
-    for (int shift = 0; shift < 32; shift += 2, p += 4)
-    {
-        float at = (p[0] * er + p[1] * eg + p[2] * eb - start) * by;
-        steps |= (uint32_t)(((at >= .5f) ^ (at >= 2.5f)) << 1 | (at >= 1.5f)) << shift;
-    }
-    return (first | second << 16) | (uint64_t)steps << 32;
+    int back = hr / left | hg / left << 8 | hb / left << 16;
+    if (back == (int)(lowest & 0xffffff)) return solid(back);
+    return (narrow(r, g, b) | narrow(back & 255, back >> 8 & 255, back >> 16) << 16) | picks;
 }
 
 void blocks_row(const byte *rows, ptrdiff_t stride, int width, byte *to)
@@ -232,14 +243,9 @@ void blocks_row(const byte *rows, ptrdiff_t stride, int width, byte *to)
             memcpy(to, two, 16);
             continue;
         }
-        // Least and most of every channel.
-        u8x16 under = least(least((u8x16)p[0], (u8x16)p[1]), least((u8x16)p[2], (u8x16)p[3])), over = most(most((u8x16)p[0], (u8x16)p[1]), most((u8x16)p[2], (u8x16)p[3]));
-        under = least(under, (u8x16)shuffle((u32x4)under, (u32x4)under, 2, 3, 0, 1));
-        over = most(over, (u8x16)shuffle((u32x4)over, (u32x4)over, 2, 3, 0, 1));
-        uint32_t lowest = ((u32x4)least(under, (u8x16)shuffle((u32x4)under, (u32x4)under, 1, 0, 3, 2)))[0],
-            highest = ((u32x4)most(over, (u8x16)shuffle((u32x4)over, (u32x4)over, 1, 0, 3, 2)))[0];
+        uint32_t lowest = bottom(p[0], p[1], p[2], p[3]), highest = top(p[0], p[1], p[2], p[3]);
         two[0] = alpha(p, lowest >> 24, highest >> 24);
-        two[1] = ((lowest ^ highest) & 0xffffff) == 0 ? solid(lowest) : lowest >> 24 != 0 ? opaque(p, lowest, highest) : hidden((byte *)p);
+        two[1] = ((lowest ^ highest) & 0xffffff) == 0 ? solid(lowest) : lowest >> 24 != 0 ? line(p, lowest, highest, 16) : hidden(p, highest);
         memcpy(to, two, 16);
     }
 }
@@ -261,7 +267,7 @@ void widen(const byte *from, byte *to, int width)
 }
 
 // Rows [first, last) of blocks of a whole image with 3 or 4 bytes per pixel.
-API int potato_bc3(const byte *pixels, int width, int step, byte *blocks, int first, int last)
+API int potato_blocks(const byte *pixels, int width, int step, byte *blocks, int first, int last, int bc7)
 {
     byte *band = step == 4 ? NULL : malloc((size_t)width * 16 + 16);
     if (step != 4 && !band) return 0;
@@ -269,7 +275,7 @@ API int potato_bc3(const byte *pixels, int width, int step, byte *blocks, int fi
     {
         const byte *rows = pixels + (ptrdiff_t)y * 4 * width * step;
         for (int i = 0; band && i < 4; i++) widen(rows + (ptrdiff_t)i * width * 3, band + (ptrdiff_t)i * width * 4, width);
-        blocks_row(band ? band : rows, width * 4, width, blocks + (ptrdiff_t)y * width * 4);
+        (bc7 ? bc7_row : blocks_row)(band ? band : rows, width * 4, width, blocks + (ptrdiff_t)y * width * 4);
     }
     free(band);
     return 1;

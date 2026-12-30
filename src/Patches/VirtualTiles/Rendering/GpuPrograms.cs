@@ -65,13 +65,17 @@ internal static class GpuPrograms
         }, _ => new Color32(51, 51, 204, 255), 0);
     }
 
-    internal static bool DecoDraws(Shader shader) => DecoDraws(shader, 0, CompareFunction.Always, _ => paint);
+    internal static bool DecoDraws(Shader shader) => DecoDraws(shader, 0, CompareFunction.Always, _ => paint) && SpanDraws(shader, 7);
+
+    private static bool SpanDraws(Shader shader, int image) =>
+        DecoDraws(shader, 0, CompareFunction.Always, i => i % 4 == 0 ? paint : default, image: image, span: true);
 
     // The last image that the program knows. Its name ends with their number.
     internal static bool SmallDraws(Shader shader)
     {
         int last = shader.name[^1] - '1';
-        return DecoDraws(shader, 0, CompareFunction.Always, _ => paint, image: last) && (!shader.name.Contains("Cells") || CellDraws(shader, last));
+        return DecoDraws(shader, 0, CompareFunction.Always, _ => paint, image: last) && SpanDraws(shader, last) &&
+            (!shader.name.Contains("Cells") || CellDraws(shader, last));
     }
 
     // Also covers the sprite mask test and, for a blended program, the orientation of the screen copy.
@@ -125,16 +129,16 @@ internal static class GpuPrograms
             Mathf.Clamp01(a + behind.a / 255f * (1 - a)));
     }
 
-    // Column 3 marks the left half of the image as empty. The other columns must not be read.
+    // Slot 259 is column 3 of the second row. Reading only the first row must fail.
     internal static bool CellDraws(Shader shader) => CellDraws(shader, 7);
 
     private static bool CellDraws(Shader shader, int image, Func<int, Color32> drawn = null,
         Func<int, Color32> skipped = null, Color32? tint = null, bool prefill = false)
     {
-        var cells = new Texture2D(256, 64, TextureFormat.RGBA32, false);
+        var cells = new Texture2D(256, 128, TextureFormat.RGBA32, false);
         try
         {
-            cells.SetPixels32(Enumerable.Range(0, 256 * 64).Select(i => new Color32((byte)(i % 256 is >= 160 and < 192 ? 0 : 255), 0, 0, 255)).ToArray());
+            cells.SetPixels32(Enumerable.Range(0, 256 * 128).Select(i => new Color32((byte)(i >= 256 * 64 && i % 256 is >= 160 and < 192 ? 0 : 255), 0, 0, 255)).ToArray());
             cells.Apply(false);
             drawn ??= _ => paint;
             skipped ??= _ => default;
@@ -156,7 +160,7 @@ internal static class GpuPrograms
     }
 
     private static bool DecoDraws(Shader shader, uint stencil, CompareFunction compare, Func<int, Color32> want,
-        int rank = 0, Material occluder = null, Texture2D cells = null, int image = 7, Color32? tint = null, bool prefill = false)
+        int rank = 0, Material occluder = null, Texture2D cells = null, int image = 7, Color32? tint = null, bool prefill = false, bool span = false)
     {
         var c = tint ?? paint;
         var mesh = Quad();
@@ -175,8 +179,9 @@ internal static class GpuPrograms
         data[33] = image;
         mesh.SetVertexBufferParams(4, new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 4, 0),
             new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.Float32, 4, 1));
-        mesh.SetVertexBufferData(Enumerable.Range(4, 4).Select(i => new Vector4(i, 0, 8, DecoBatch.RankDepth(rank))).ToArray(), 0, 0, 4, 0);
-        mesh.SetVertexBufferData(cells ? new Vector4[] { new(0, 0, 0, 0), new(0, 1, 1, 0), new(1, 1, 1, 1), new(1, 0, 0, 1) } : new Vector4[4], 0, 0, 4, 1);
+        mesh.SetVertexBufferData(Enumerable.Range(4, 4).Select(i => new Vector4(i, span ? 1 : 0, 8, DecoBatch.RankDepth(rank))).ToArray(), 0, 0, 4, 0);
+        float right = span ? .5f : 1;
+        mesh.SetVertexBufferData(cells || span ? new Vector4[] { new(0, 0, 0, 0), new(0, 1, 1, 0), new(1, 1, 1, right), new(1, 0, 0, right) } : new Vector4[4], 0, 0, 4, 1);
         using var buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, data.Length, 4);
         buffer.SetData(data);
         var screen = new Texture2D(4, 4, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point };
@@ -194,7 +199,7 @@ internal static class GpuPrograms
                 if (occluder) material.SetFloat("_Depth", 1);
                 if (!cells) return;
                 material.SetTexture("_Cells", cells);
-                material.SetVectorArray("_Slots", Enumerable.Range(0, 8).Select(i => new Vector4(i == image ? 3 : 1, 0)).ToArray());
+                material.SetVectorArray("_Slots", Enumerable.Range(0, 8).Select(i => new Vector4(i == image ? 259 : 1, 0)).ToArray());
             }, want, stencil, occluder, prefill ? screen : null);
         }
         finally { UnityEngine.Object.DestroyImmediate(screen); }

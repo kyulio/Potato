@@ -29,7 +29,8 @@ public sealed class PotatoSettings : UnityModManager.ModSettings
     public bool ReleaseClosedEditor = true;
     public bool BulkEditorPicking = false;
     public bool PrewarmRecolorMeshes = false;
-    // BC3 takes a quarter of the graphics memory. Lossy: off keeps the exact pixels.
+    // BC7 takes a quarter of the graphics memory. Lossy: off keeps the exact pixels, but charts with many images then run
+    // at half the speed or less on a card with 8 GB.
     public bool CompressTextures = true;
 
     // Gameplay & VFX
@@ -61,8 +62,12 @@ public sealed class PotatoSettings : UnityModManager.ModSettings
     public bool PrewarmFilters = true;
     // Compiles the code of effects outside of play instead of at its first call.
     public bool PrewarmCode = true;
-    // Direct3D 11 only: the motion blur reads less and gives the same picture.
+    // Only used after a pixel-exact comparison with the stock passes.
     public bool FastMotionBlur = true;
+    // Approximate two-direction Movie blur for advanced filter events.
+    public bool FastMovieBlur;
+    // Lossy: an image that is mostly empty is drawn in blocks. Pixels at their edges can change by up to 2 of 255.
+    public bool DrawFilledParts;
     public bool ExtraFilterLifetimeFix = true;
     // 1 = native. 0.75 and 0.5 reduce quality on camera Glow/Tilt intermediates.
     public float FilterResolutionScale = 1.0f;
@@ -83,5 +88,17 @@ public sealed class PotatoSettings : UnityModManager.ModSettings
     public bool RecordHitchTiles = true;
     public bool EnableTelemetryOverlay = false;
 
-    public override void Save(UnityModManager.ModEntry entry) => Save(this, entry);
+    // Files without it can be from when FastMovieBlur was on by default.
+    public int Revision;
+
+    internal void Upgrade()
+    {
+        if (Revision < 1) FastMovieBlur = false;
+    }
+
+    public override void Save(UnityModManager.ModEntry entry)
+    {
+        Revision = 1;
+        Save(this, entry);
+    }
 }

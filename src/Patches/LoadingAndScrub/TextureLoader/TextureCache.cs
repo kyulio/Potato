@@ -76,7 +76,8 @@ internal static unsafe class TextureCache
     }
 
     // Added to the path. No file has such a name, so every form of an image keeps its own entry.
-    internal const string Packed = "\nBC3", Clamped = "\nBC3 clamped", Repeated = "\nBC3 repeated";
+    internal static string Form(TextureFormat format, bool padded, bool repeats) =>
+        (format == TextureFormat.BC7 ? "\nBC7" : "\nBC3") + (!padded ? "" : repeats ? " repeated" : " clamped");
 
     private static string Name(string path, long length, long time)
     {
@@ -136,7 +137,7 @@ internal static unsafe class TextureCache
                 entry = new Entry { File = name, Width = input.ReadInt32(), Height = input.ReadInt32(),
                     Format = (TextureFormat)input.ReadInt32() };
                 if (entry.Width is <= 0 or > 16384 || entry.Height is <= 0 or > 16384 ||
-                    (form.Length != 0 ? entry.Format != TextureFormat.DXT5 || (entry.Width | entry.Height) % 4 != 0
+                    (form.Length != 0 ? entry.Format != (form.StartsWith("\nBC7", StringComparison.Ordinal) ? TextureFormat.BC7 : TextureFormat.DXT5) || (entry.Width | entry.Height) % 4 != 0
                         : entry.Format is not (TextureFormat.RGBA32 or TextureFormat.RGB24))) return null;
                 int count = input.ReadInt32();
                 long size = (long)entry.Width * entry.Height * TexturePrefetch.Image.PixelSize(entry.Format);

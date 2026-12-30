@@ -706,7 +706,7 @@ static bool run(decoder *d)
 bool jpeg_decode(const byte *file, int length, int width, int height, int step, byte *pixels, int wide, int high)
 {
     // Narrower images use another upsampler.
-    if (step < 0 || step > 3 || width < 5 || width > 16384 || height < 1 || height > 16384) return false;
+    if (step < 0 || step > 3 && step >> 2 != 2 || width < 5 || width > 16384 || height < 1 || height > 16384) return false;
     decoder *d = calloc(1, sizeof *d);
     if (!d) return false;
     d->data = file;
@@ -714,7 +714,7 @@ bool jpeg_decode(const byte *file, int length, int width, int height, int step, 
     d->width = width;
     d->height = height;
     d->pixels = pixels;
-    d->pack = step < 3 ? packer_new(width, height, wide, high, step, pixels) : NULL;
+    d->pack = step != 3 ? packer_new(width, height, wide, high, step, pixels) : NULL;
     bool good = (step == 3 || d->pack) && run(d);
     packer_free(d->pack);
     for (int i = 0; i < 4; i++)

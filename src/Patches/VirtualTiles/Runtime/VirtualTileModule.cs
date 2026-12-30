@@ -423,11 +423,23 @@ internal sealed partial class VirtualTileModule : IPotatoModule
 
     private static bool LargeFile(string path) => File.Exists(path) && new FileInfo(path).Length >= 1 << 20;
 
+    // Like the loader, leave a chart that the scan refuses to the game's reader. It accepts bytes that are not UTF-8.
+    internal static Dictionary<string, object> Settings(string path)
+    {
+        try { return StreamingChartLoader.ScanSettingsOnly(path); }
+        catch (Exception ex) when (ex is FormatException or OverflowException or InvalidCastException or ArgumentException && StockCanLoad(path, 0))
+        {
+            if (Json.DeserializePartially(RDFile.ReadAllText(path), "actions") is Dictionary<string, object> root &&
+                root.TryGetValue("settings", out var value) && value is Dictionary<string, object> settings) return settings;
+            throw;
+        }
+    }
+
     private static string ReadMetadata(string path, System.Text.Encoding encoding)
     {
         if (encoding != null || !LargeFile(path)) return RDFile.ReadAllText(path, encoding);
         // LevelDataCLS.Decode consumes only settings. The library worker must never read the entire chart.
-        return Json.Serialize(new Dictionary<string, object> { ["settings"] = StreamingChartLoader.ScanSettingsOnly(path) });
+        return Json.Serialize(new Dictionary<string, object> { ["settings"] = Settings(path) });
     }
 
     private static bool LevelName(string __0, ref string __result)
@@ -436,7 +448,7 @@ internal sealed partial class VirtualTileModule : IPotatoModule
         __0 = LocalPath(__0);
         if (LevelLifecycle.MainThread && File.Exists(__0) ? !EditorSession.Candidate(__0) : !LargeFile(__0)) return true;
         Dictionary<string, object> settings;
-        try { settings = StreamingChartLoader.ScanSettingsOnly(__0); }
+        try { settings = Settings(__0); }
         catch (Exception ex)
         {
             Main.Warn("Chart metadata: " + ex.Message);

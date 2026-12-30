@@ -25,7 +25,8 @@ public static class Build
     public static void Run()
     {
         var common = new[] { "FloorInstance", "FloorChunk", "DecoLegacy", "DecoModern", "DecoBlend1", "DecoBlend2",
-            "DecoBlend3", "DecoBlend4", "DecoBlend5", "DecoBlend6", "DecoOpaque", "FilterFuse0", "FilterFuse1", "FilterFuse2", "FilterFuse3" };
+            "DecoBlend3", "DecoBlend4", "DecoBlend5", "DecoBlend6", "DecoOpaque", "FilterFuse0", "FilterFuse1", "FilterFuse2", "FilterFuse3",
+            "MovieBlur0", "MovieBlur1" };
         var special = new[] { SPECIAL };
         var all = common.Concat(special).ToArray();
         PlayerSettings.colorSpace = ColorSpace.Gamma;
@@ -301,6 +302,8 @@ with tempfile.TemporaryDirectory() as folder:
     legacy = (deco / "DecoLegacy.shader").read_text()
     variants = {f"DecoBlend{i}": (legacy, "BLEND", i) for i in range(1, 7)}
     variants.update({f"FilterFuse{i}": (FILTER, "HEAD", i) for i in range(4)})
+    movie = (deco.parent / "FilterRenderOpt/MovieBlur.shader").read_text()
+    variants.update({f"MovieBlur{i}": (movie, "PASS", i) for i in range(2)})
     for name, (source, define, value) in variants.items():
         (project / f"Assets/{name}.shader").write_text(portable(variant(source, name, define, value)))
     log = project / "build.log"

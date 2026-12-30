@@ -643,6 +643,8 @@ public static partial class PlayerCheck
             "no specialized filter passes passed the pixel test");
         Check(AccessTools.Field(typeof(MotionPasses), "material").GetValue(null) is Material blur && blur &&
             !(bool)AccessTools.Field(typeof(MotionPasses), "stockGather").GetValue(null), "motion blur fell back to stock passes");
+        Check(AccessTools.Field(typeof(MovieBlur), "join").GetValue(null) is Material movie && movie,
+            "Movie blur failed its GPU comparison");
         program45 = AccessTools.Field(typeof(DecoBatch), "legacyProgram").GetValue(null);
         Assets45();
         yield return null;

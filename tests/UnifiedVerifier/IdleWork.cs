@@ -104,6 +104,19 @@ internal sealed partial class VirtualFixture
         turned.m31 = 0;
         turned.m03 = float.NaN;
         Check(!MotionPasses.Still(turned, 1920, 1080, .375f), "A broken view");
+        // Both directions of the Movie blur together: every sample keeps its weight and its place.
+        foreach (float step in new[] { .5f, .73f, -1.4f, 2.08f, 11.7f, -31.4f })
+        {
+            int even = MovieBlur.Weigh(step, out int count);
+            Check(even <= count && count is > 0 and <= 20, $"Movie blur of {step} pixels reads {count} times");
+            double sum = 0, place = 0;
+            for (int i = 0; i < count; i++)
+            {
+                sum += MovieBlur.Steps[i].y;
+                place += MovieBlur.Steps[i].y * (MovieBlur.Steps[i].x + (i < even ? 0 : .5));
+            }
+            Check(Math.Abs(sum - 1) < 1e-5 && Math.Abs(place + .5 * step) < 1e-4 * Math.Max(1, Math.Abs(step)), $"Movie blur of {step} pixels");
+        }
         Console.WriteLine("Motion blur PASS");
     }
 

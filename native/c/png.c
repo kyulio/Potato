@@ -145,11 +145,12 @@ static bool interlaced(form *f, int width, int height, int step, byte *pixels, p
 {
     static const byte lefts[] = { 0, 4, 0, 2, 0, 1, 0 }, tops[] = { 0, 0, 4, 0, 2, 0, 1 }, acrosses[] = { 8, 8, 4, 4, 2, 2, 1 }, downs[] = { 8, 8, 8, 4, 4, 2, 2 };
     size_t size = (size_t)stride_of(f, width) + 64;
-    f->memory = malloc(WINDOW + size * 3 + width + 64 + (size_t)width * 4);
+    // The pixels first, because the parts behind them have odd sizes.
+    f->memory = malloc((size_t)width * 4 + WINDOW + size * 3 + width + 64);
     f->rows = step == 4 ? NULL : malloc((size_t)width * height * 4);
     uint32_t *whole = (uint32_t *)(step == 4 ? pixels : f->rows);
     if (!f->memory || !whole) return false;
-    byte *start = f->memory + WINDOW, *row = start + size, *above = row + size, *spare = above + size, *line = spare + width + 64;
+    byte *line = f->memory, *window = line + (size_t)width * 4, *start = window + WINDOW, *row = start + size, *above = row + size, *spare = above + size;
     for (int pass = 0; pass < 7; pass++)
     {
         int left = lefts[pass], across = acrosses[pass], count = (width - left + across - 1) / across, stride = stride_of(f, count);
@@ -164,7 +165,7 @@ static bool interlaced(form *f, int width, int height, int step, byte *pixels, p
             byte *swap = row;
             row = above;
             above = swap;
-            memmove(f->memory, f->memory + stride + 1, WINDOW);
+            memmove(window, window + stride + 1, WINDOW);
         }
     }
     for (int y = height - 1; y >= 0 && step != 4; y--)
@@ -231,7 +232,7 @@ static size_t chunks(form *f, const byte *file, int length, byte *copy, const by
 bool png_decode(const byte *file, int length, int width, int height, int kind, int step, byte *pixels, int wide, int high)
 {
     int color = kind & 255, depth = kind >> 8 & 255;
-    if (width <= 0 || width > 16384 || height <= 0 || height > 16384 || kind >> 17 != 0 || step < 0 || step > 4 || color >= 4 && step == 3 ||
+    if (width <= 0 || width > 16384 || height <= 0 || height > 16384 || kind >> 17 != 0 || step < 0 || step > 4 && step >> 2 != 2 || color >= 4 && step == 3 ||
         !(depth == 8 && (color == 0 || color == 2 || color == 3 || color == 4 || color == 6) || (depth == 1 || depth == 2 || depth == 4) && (color == 0 || color == 3))) return false;
     form f = { .color = color, .depth = depth, .bits = depth * (color == 2 ? 3 : color == 4 ? 2 : color == 6 ? 4 : 1) };
     const byte *data = NULL;
@@ -244,9 +245,9 @@ bool png_decode(const byte *file, int length, int width, int height, int kind, i
     }
     byte *joined = data ? NULL : malloc(size);
     if (joined) chunks(&f, file, length, joined, &data);
-    packer *pack = step < 3 ? packer_new(width, height, wide, high, step, pixels) : NULL;
+    packer *pack = step < 3 || step > 4 ? packer_new(width, height, wide, high, step, pixels) : NULL;
     bool good = false;
-    if ((joined || data) && (pack || step >= 3) && (f.stream = inflater_new(joined ? joined : data, size)))
+    if ((joined || data) && (pack || step == 3 || step == 4) && (f.stream = inflater_new(joined ? joined : data, size)))
         good = (kind >> 16 == 0 ? plain : interlaced)(&f, width, height, step, pixels, pack) && inflater_finished(f.stream);
     free(f.stream);
     free(f.memory);

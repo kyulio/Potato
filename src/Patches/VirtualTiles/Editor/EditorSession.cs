@@ -138,7 +138,7 @@ internal sealed partial class EditorSession : IEditorSession, IDisposable
     }
 
     // Unity does not propagate exceptions from nested IEnumerator objects to their parent.
-    private static IEnumerator Run(IEnumerator job, Action<Exception> fail)
+    private static IEnumerator Run(IEnumerator job, Action<Exception> fail, bool hold = false)
     {
         var stack = new Stack<IEnumerator>();
         stack.Push(job);
@@ -148,6 +148,7 @@ internal sealed partial class EditorSession : IEditorSession, IDisposable
             while (stack.Count != 0)
             {
                 object value;
+                bool held = hold && HoldCollections();
                 try
                 {
                     var top = stack.Peek();
@@ -159,6 +160,7 @@ internal sealed partial class EditorSession : IEditorSession, IDisposable
                     value = top.Current;
                 }
                 catch (Exception ex) { failure = ex; break; }
+                finally { if (held) ReleaseCollections(); }
                 if (value is IEnumerator child) stack.Push(child);
                 else yield return value;
             }

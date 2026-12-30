@@ -8,7 +8,7 @@ namespace Potato;
 // uses. The results are the same. Without it and for any file that it refuses, the decoders in here work.
 internal static unsafe class NativeCodec
 {
-    private const int Version = 5;
+    private const int Version = 6;
     // The folder of the mod.
     internal static string Folder;
     // Off in tests that check the managed decoders.
@@ -18,7 +18,7 @@ internal static unsafe class NativeCodec
     private delegate int NumberCall();
     private delegate int PngCall(byte* file, int length, int width, int height, int kind, int step, byte* pixels, int wide, int high);
     private delegate int JpegCall(byte* file, int length, int width, int height, int step, byte* pixels, int wide, int high);
-    private delegate int BlockCall(byte* pixels, int width, int step, byte* blocks, int first, int last);
+    private delegate int BlockCall(byte* pixels, int width, int step, byte* blocks, int first, int last, int bc7);
 
     [DllImport("kernel32", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern IntPtr LoadLibraryExW(string path, IntPtr file, uint flags);
     [DllImport("kernel32", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern IntPtr GetModuleHandleW(string name);
@@ -49,7 +49,7 @@ internal static unsafe class NativeCodec
                 if (library == IntPtr.Zero || Call<NumberCall>(library, "potato_version") is not { } version || version() != Version) return;
                 Png = Call<PngCall>(library, "potato_png");
                 Jpeg = Call<JpegCall>(library, "potato_jpeg");
-                Blocks = Call<BlockCall>(library, "potato_bc3");
+                Blocks = Call<BlockCall>(library, "potato_blocks");
                 Taken = Call<NumberCall>(library, "potato_taken");
                 Uploaded = find(library, "potato_uploaded");
                 Ready = Png != null && Jpeg != null && Blocks != null && Taken != null && Uploaded != IntPtr.Zero;
@@ -96,7 +96,8 @@ internal static unsafe class NativeCodec
     }
 
     // A checked file with up to 8 bits per channel. kind: color type, bits per channel << 8, interlaced << 16. step: 3 or 4 bytes per pixel, or BC3 of wide x high: 0 repeats the
-    // last column and row, 1 those that meet at the edges of a repeating texture, 2 resizes.
+    // last column and row, 1 those that meet at the edges of a repeating texture, 2 resizes. 8 more
+    // make it BC7.
     internal static bool Png(byte* file, int length, int width, int height, int kind, int step, IntPtr pixels, int wide, int high) =>
         Available && Calls.Png(file, length, width, height, kind, step, (byte*)pixels, wide, high) == 1;
 
@@ -113,10 +114,11 @@ internal static unsafe class NativeCodec
         return uploads;
     }
 
-    // As BlockCodec.Encode.
-    internal static void Encode(IntPtr pixels, int width, int step, IntPtr blocks, int first, int last)
+    // As BlockCodec.Encode, or BC7. Only the library makes that.
+    internal static void Encode(IntPtr pixels, int width, int step, IntPtr blocks, int first, int last, bool bc7 = false)
     {
-        if (!Available || Calls.Blocks((byte*)pixels, width, step, (byte*)blocks, first, last) != 1)
-            BlockCodec.Encode(pixels, width, step, blocks, first, last);
+        if (Available && Calls.Blocks((byte*)pixels, width, step, (byte*)blocks, first, last, bc7 ? 1 : 0) == 1) return;
+        if (bc7) throw new InvalidOperationException("BC7 needs the native library");
+        BlockCodec.Encode(pixels, width, step, blocks, first, last);
     }
 }

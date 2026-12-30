@@ -107,6 +107,24 @@ internal sealed partial class EditorSession
         return changed == 0;
     }
 
+    private const int ManyFiles = 128;
+    // The files of all loaded images were checked in this frame.
+    private (int Frame, TextureManager Holder, string Directory) seen;
+
+    internal static bool Fresh(TextureManager holder, string key, string path) =>
+        Current is { } session && ReferenceEquals(session.seen.Holder, holder) && session.seen.Frame == Time.frameCount &&
+        path == Path.Combine(session.seen.Directory, key);
+
+    // For a step that asks for each image in turn.
+    internal static void CheckImages(TextureManager holder, string directory)
+    {
+        if (Current is not { } session || holder.customSprites.Count < ManyFiles) return;
+        var times = new List<(string Path, DateTime Time)>(holder.customSprites.Count);
+        foreach (var pair in holder.customSprites)
+            if (pair.Value != null) times.Add((Path.Combine(directory, pair.Key), pair.Value.fileLastModified));
+        if (Unchanged(times)) session.seen = (Time.frameCount, holder, directory);
+    }
+
     private sealed class PlayAssets
     {
         internal AssetGenerations Generations;
@@ -211,6 +229,7 @@ internal sealed partial class EditorSession
                 foreach (var pair in files) times.Add((pair.Key, pair.Value));
                 if (!Unchanged(times)) return false;
                 checkedFrame = Time.frameCount;
+                session.seen = (checkedFrame, holder, directory);
                 return true;
             }
             catch (Exception) { return false; }
@@ -357,7 +376,7 @@ internal sealed partial class EditorSession
         filter = GCS.filteredEvent;
         playAssets = null;
         Stage = EditorStage.StartingPlay;
-        Editor.StartCoroutine(Run(Attempt(false), ReturnToEdit));
+        Editor.StartCoroutine(Run(Attempt(false), ReturnToEdit, true));
     }
 
     private void CaptureAssets()
@@ -396,49 +415,31 @@ internal sealed partial class EditorSession
             GCS.editorQuickPitchedPlaying = RDInput.holdingControl;
             Editor.playbackSpeed = GCS.editorQuickPitchedPlaying ? Persistence.shortcutPlaySpeed / 100f : 1;
         }
-        // The rows below allocate too.
-        if (HoldCollections()) GcPace.Hold();
-        bool entered = false;
-        try
+        GCS.checkpointNum = start;
+        ADOBase.controller.currentSeqID = 0;
+        ADOBase.playerManager.UnlockAllPlayerInput();
+        Editor.controlsTip.enabled = true;
+        ADOBase.conductor.gameObject.SetActive(true);
+        if (!retry) Configure();
+        Document.Store.SetHitboxTags(game.decManager.hitboxEventTagDecorations.Keys);
+        Exception error = null;
+        var clock = Clock(true);
+        lifetime.Token.ThrowIfCancellationRequested();
+        if (Document is EditorDocument owned) owned.PlayFilter = filter;
+        if (Document is not EditorDocument document || !document.TryPlayProjection(clock))
         {
-            GCS.checkpointNum = start;
-            ADOBase.controller.currentSeqID = 0;
-            ADOBase.playerManager.UnlockAllPlayerInput();
-            Editor.controlsTip.enabled = true;
-            ADOBase.conductor.gameObject.SetActive(true);
-            if (!retry) Configure();
-            Document.Store.SetHitboxTags(game.decManager.hitboxEventTagDecorations.Keys);
-            Exception error = null;
-            var clock = Clock(true);
-            lifetime.Token.ThrowIfCancellationRequested();
-            if (Document is EditorDocument owned) owned.PlayFilter = filter;
-            if (Document is not EditorDocument document || !document.TryPlayProjection(clock))
-            {
-                projecting = true;
-                try { yield return Document.Project(true, clock, lifetime.Token, _ => { }, ex => error = ex); }
-                finally { projecting = false; }
-            }
-            // The reload below would cancel a song that is still loading and keep the clip of the last chart, which can have
-            // the same file name. The limit is for a load that never ends.
-            float limit = Time.realtimeSinceStartup + 10f;
-            while (!retry && LoadingAssets && Stage == EditorStage.StartingPlay && Time.realtimeSinceStartup < limit) yield return null;
-            if (Stage != EditorStage.StartingPlay) yield break;
-            if (error != null) throw error;
-            CheckSupport();
-            // Everything from here to the end of Play runs in one frame. No collection at all may run in it.
-            GcPace.End();
-            bool held = HoldCollections();
-            try { Enter(retry, clock); entered = Stage == EditorStage.StartingPlay; }
-            finally
-            {
-                if (held && GarbageCollector.GCMode == GarbageCollector.Mode.Disabled)
-                {
-                    if (entered) GcPace.Hold();
-                    else GarbageCollector.GCMode = GarbageCollector.Mode.Enabled;
-                }
-            }
+            projecting = true;
+            try { yield return Document.Project(true, clock, lifetime.Token, _ => { }, ex => error = ex); }
+            finally { projecting = false; }
         }
-        finally { if (!entered) GcPace.End(); }
+        // The reload below would cancel a song that is still loading and keep the clip of the last chart, which can have
+        // the same file name. The limit is for a load that never ends.
+        float limit = Time.realtimeSinceStartup + 10f;
+        while (!retry && LoadingAssets && Stage == EditorStage.StartingPlay && Time.realtimeSinceStartup < limit) yield return null;
+        if (Stage != EditorStage.StartingPlay) yield break;
+        if (error != null) throw error;
+        CheckSupport();
+        Enter(retry, clock);
         if (Stage != EditorStage.StartingPlay) yield break;
         Editor.editorDifficultySelector.SetChangeable(false);
         Editor.buttonNoFail.interactable = Editor.buttonUnlockKeyLimiter.interactable = false;
@@ -454,12 +455,22 @@ internal sealed partial class EditorSession
     }
 
     // A collection of a large chart takes a quarter of a second here and frees little. GcPace collects in small steps once play begins.
+    // Run holds it for one step at a time, because a coroutine that the scene stops never cleans up.
     private static bool HoldCollections()
     {
+        GcPace.End();
         if (!Main.Settings.GcAndResourceSweepOpt || GcStutterManagerModule.HasConflict || !GarbageCollector.isIncremental || GarbageCollector.GCMode != GarbageCollector.Mode.Enabled ||
             GC.GetTotalMemory(false) > (long)SystemInfo.systemMemorySize << 18) return false;
         GarbageCollector.GCMode = GarbageCollector.Mode.Disabled;
         return true;
+    }
+
+    // Between two steps of a start, and until play begins, no cycle may start either.
+    private static void ReleaseCollections()
+    {
+        if (GarbageCollector.GCMode != GarbageCollector.Mode.Disabled) return;
+        if (Current is { Stage: EditorStage.StartingPlay or EditorStage.Playing }) GcPace.Hold();
+        else GarbageCollector.GCMode = GarbageCollector.Mode.Enabled;
     }
 
     private void Enter(bool retry, EditorClock clock)
@@ -543,7 +554,7 @@ internal sealed partial class EditorSession
             if (Stage is not (EditorStage.Playing or EditorStage.PausedPlay)) yield break;
             Stage = EditorStage.StartingPlay;
             start = Math.Clamp(GCS.checkpointNum, 0, Document.Count - 1);
-            yield return Run(Attempt(true), ReturnToEdit);
+            yield return Run(Attempt(true), ReturnToEdit, true);
         }
         finally { transitioning(controller) = false; }
     }
@@ -563,7 +574,7 @@ internal sealed partial class EditorSession
         {
             if (Stage != EditorStage.Closing) Stage = EditorStage.Recovery;
             Report(Editor, ex);
-        }));
+        }, true));
     }
 
     private IEnumerator Return(Exception cause, bool played)

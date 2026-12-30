@@ -14,7 +14,7 @@ public static class Main
     private static ModEntry mod;
     private static bool active;
     private static bool pendingChanges;
-    private static bool showExperimental;
+    private static bool showLossy, showExperimental;
     private static bool checkOwners;
     private static float nextRefresh;
     private static string timing;
@@ -34,6 +34,7 @@ public static class Main
         {
             NativeCodec.Folder = entry.Path;
             Context = new PotatoContext(entry, UnityModManager.ModSettings.Load<PotatoSettings>(entry));
+            Settings.Upgrade();
             PotatoHitsoundPremixer.PremixerEnabled = Settings.UseHitsoundPremixer;
             PotatoHitsoundPremixer.PlayEveryEnabled = Settings.PlayEveryHitsound;
             Settings.FilterResolutionScale = FilterGpuPassModule.NormalizeScale(Settings.FilterResolutionScale);
@@ -189,9 +190,6 @@ public static class Main
                 s.FastJsonAndDecode = s.EditorSnapshotAndBatch = s.CachePropertyEnums = s.PoolChartKeys =
                 s.GuardBrokenSprites = s.ReleaseClosedEditor = on;
         bool enabled = GUI.enabled;
-        GUI.enabled = enabled && s.FastJsonAndDecode;
-        s.CompressTextures = GUILayout.Toggle(s.CompressTextures, "    Compress chart images (BC3) — Uses less video memory, slightly lossy. Applies when a level is opened.");
-        GUI.enabled = enabled;
 
         GUILayout.BeginHorizontal();
         if (Toggle("Gameplay & Audio Optimization", out on, stackalloc[] { s.VolumeTrackZeroAlloc, s.HoldRendererDirtyCache,
@@ -221,7 +219,7 @@ public static class Main
         GUI.enabled = enabled && s.FilterPropertyIds;
         s.RestIdleFilters = GUILayout.Toggle(s.RestIdleFilters, "    Skip filters that change nothing — Less work for the graphics card while a chart keeps a filter on at zero.");
         s.PrewarmFilters = GUILayout.Toggle(s.PrewarmFilters, "    Prepare filters before the level starts — No stall when a filter first appears. The first start of a level may take longer.");
-        s.FastMotionBlur = GUILayout.Toggle(s.FastMotionBlur, "    Faster motion blur — Same picture, about half the work for a slow graphics card. Direct3D 11 only.");
+        s.FastMotionBlur = GUILayout.Toggle(s.FastMotionBlur, "    Faster motion blur — Enabled after a pixel-exact GPU check.");
         GUI.enabled = enabled;
 
         if (Toggle("Stutter & GC Control", out on, stackalloc[] { s.GcAndResourceSweepOpt, s.EnableGcLoadingSlice }))
@@ -236,13 +234,6 @@ public static class Main
         GUI.enabled = enabled;
         if (VirtualTileRuntime.Status is string status) GUILayout.Label(status);
 
-        GUILayout.BeginHorizontal();
-        GUILayout.Label("Filter Resolution");
-        ScaleButton(1f, "100% (Native)", "[100% (Native)]");
-        ScaleButton(0.75f, "75%", "[75%]");
-        ScaleButton(0.5f, "50%", "[50%]");
-        GUILayout.EndHorizontal();
-
         if (Toggle("Performance Stats", out on, stackalloc[] { s.EnableTelemetry, s.RenderTelemetry, s.RecordHitchTiles }))
         {
             s.EnableTelemetry = s.RenderTelemetry = s.RecordHitchTiles = on;
@@ -255,6 +246,26 @@ public static class Main
             GUILayout.Label(timing);
             if (rendering != null) GUILayout.Label(rendering);
             if (s.RecordHitchTiles) GUILayout.Label(hitches ??= PotatoStats.WorstTiles());
+        }
+
+        if (GUILayout.Button(showLossy ? "May change how the picture looks ▾" : "May change how the picture looks ▸"))
+            showLossy = !showLossy;
+        if (showLossy)
+        {
+            GUI.enabled = enabled && s.FastJsonAndDecode;
+            s.CompressTextures = GUILayout.Toggle(s.CompressTextures, "Compress chart images (BC7) — A quarter of the video memory, much higher FPS in charts with many images. Colours may differ slightly. Applies when a level is opened.");
+            GUI.enabled = enabled && s.FilterPropertyIds;
+            s.FastMovieBlur = GUILayout.Toggle(s.FastMovieBlur, "Faster Movie blur — Fewer texture reads. Colours may differ slightly.");
+            GUI.enabled = enabled && s.VirtualTileMode == VirtualTileMode.On;
+            s.DrawFilledParts = GUILayout.Toggle(s.DrawFilledParts, "Draw only the filled parts of large images — Higher FPS where a chart lays many outlines on top of each other. Colours may differ slightly. Applies when a level is opened.");
+            GUI.enabled = enabled && s.FilterReflectionAndBlitFix;
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Filter Resolution — Below 100%, glow and tilt filters get blurrier.");
+            ScaleButton(1f, "100% (Native)", "[100% (Native)]");
+            ScaleButton(0.75f, "75%", "[75%]");
+            ScaleButton(0.5f, "50%", "[50%]");
+            GUILayout.EndHorizontal();
+            GUI.enabled = enabled;
         }
 
         if (GUILayout.Button(showExperimental ? "Experimental (Advanced) ▾" : "Experimental (Advanced) ▸"))
